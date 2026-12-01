@@ -78,7 +78,10 @@ Update it in the same commit as a change that makes it old.
 - `src/maxlink.rs`: the client: `bridge_token` (made once, kept encrypted with DPAPI in the data folder), `call`
   and `discover` on 127.0.0.1:47820-47829, and `choose_file`, `relink_dirs`, `proxy_dir` for a merge.
 - `bridge/`: what runs inside 3ds Max (Python and MAXScript, English only): `olib_bridge/server.py` (refuses a
-  request without the token and closes on a line that is not a JSON object; only `COMMANDS`), `ops.py`,
+  request without the token and closes on a line that is not a JSON object; only `COMMANDS`; a `QTcpServer` on
+  3ds Max's main thread: **no Python of the bridge runs on another thread**, or Python's garbage collector frees
+  MAXScript values there and MAXScript's collection crashes later; a test fails on `threading`. A busy 3ds Max
+  does not answer: `max_session::with_silent` keeps it, busy, while its process runs), `ops.py`,
   `toolbar.py` (the button, written into the `.cuix` of 3ds Max beside OpenManager's, with a backup, and put back at each start while it is wanted: a 3ds Max that closes saves its interface, and one opened before the button was put saves it without it), `olib_core.ms` and `olib_materials.ms` (every global starts with `olib_`), `config.py` (decrypts the token). It lives beside the
   Python version's bridge (`scripts\OpenLibrary`, ports 47800-47809, prefix `olb_`) without touching it.
   `bridge/tests` run without 3ds Max, with stand-ins for pymxs and Qt.

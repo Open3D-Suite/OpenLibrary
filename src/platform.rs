@@ -342,6 +342,44 @@ pub fn open_document(path: &std::path::Path) {
     let _ = command.spawn(); // without Explorer there is nothing to show
 }
 
+// `unsafe` is allowed here because these declare Windows' own functions: whether a process still runs.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+    fn GetExitCodeProcess(process: *mut std::ffi::c_void, code: *mut u32) -> i32;
+    fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+}
+
+/// Whether the process `pid` still runs (a 3ds Max busy with a heavy scene does not answer, but is there).
+// `unsafe` is allowed here because this function calls Windows itself (OpenProcess, GetExitCodeProcess).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn process_alive(pid: u32) -> bool {
+    const QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: plain Win32 calls; the handle is checked before it is used and closed once, `code` is on the stack.
+    unsafe {
+        let process = OpenProcess(QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(process, &mut code) != 0;
+        CloseHandle(process);
+        ok && code == STILL_ACTIVE
+    }
+}
+
+#[cfg(not(windows))]
+pub fn process_alive(_pid: u32) -> bool {
+    false
+}
+
 /// Whether a 3ds Max is open on this computer (a bridge installed now starts with its next start).
 pub fn max_running() -> bool {
     let mut command = std::process::Command::new(system_program("tasklist.exe"));

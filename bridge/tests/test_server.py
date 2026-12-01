@@ -21,9 +21,11 @@ def _stand_ins():
     qtcore = types.ModuleType("PySide6.QtCore")
     qtcore.QObject = object
     qtcore.Signal = lambda *_a: None
+    qtnetwork = types.ModuleType("PySide6.QtNetwork")
+    qtnetwork.QTcpServer = object
     pyside = types.ModuleType("PySide6")
-    pyside.QtCore = qtcore
-    sys.modules.update({"pymxs": pymxs, "PySide6": pyside, "PySide6.QtCore": qtcore})
+    pyside.QtCore, pyside.QtNetwork = qtcore, qtnetwork
+    sys.modules.update({"pymxs": pymxs, "PySide6": pyside, "PySide6.QtCore": qtcore, "PySide6.QtNetwork": qtnetwork})
 
 
 _stand_ins()
@@ -90,6 +92,83 @@ class ServerTests(unittest.TestCase):
         os.remove(self.app_json)
         self.assertFalse(self.ask({"cmd": "ping", "token": ""})[0]["ok"])
         self.assertFalse(self.ask({"cmd": "ping", "token": "secret-token"})[0]["ok"])
+
+
+class LineTests(ServerTests):
+    """What comes on a connection, in pieces, and what is answered."""
+
+    PING = json.dumps({"cmd": "ping", "token": "secret-token"}).encode("utf-8") + b"\n"
+
+    def test_lines_in_pieces_are_answered_whole(self):
+        lines = server.Lines()
+        lines.add(self.PING[:10])
+        self.assertEqual(server.answers(lines), ([], True))
+        lines.add(self.PING[10:] + self.PING)
+        out, go_on = server.answers(lines)
+        self.assertEqual([r["ok"] for r in out], [True, True])
+        self.assertTrue(go_on)
+
+    def test_a_bad_line_closes_and_what_follows_is_not_answered(self):
+        lines = server.Lines()
+        lines.add(b"GET / HTTP/1.1\r\n" + self.PING)
+        out, go_on = server.answers(lines)
+        self.assertEqual((len(out), out[0]["ok"], go_on), (1, False, False))
+
+    def test_too_long_closes(self):
+        lines = server.Lines()
+        lines.add(b"x" * (server.MAX_LINE + 1))
+        self.assertEqual(server.answers(lines), ([], False))
+        lines = server.Lines()
+        lines.add(b"x" * (server.MAX_LINE + 1) + b"\n")
+        out, go_on = server.answers(lines)
+        self.assertEqual((out[0]["ok"], go_on), (False, False))
+
+    def test_a_command_runs_here_and_says_busy_meanwhile(self):
+        seen = []
+
+        def command():
+            seen.append(server._state["busy"])
+            # a request that comes while it runs (its dialog lets Qt in) is refused, not run
+            seen.append(self.ask({"cmd": "merge", "token": "secret-token"})[0].get("busy"))
+            return "done"
+
+        old, old_state = server.COMMANDS["merge"], ops.scene_state
+        server.COMMANDS["merge"], ops.scene_state = command, dict
+        try:
+            response, go_on = self.ask({"cmd": "merge", "token": "secret-token"})
+        finally:
+            server.COMMANDS["merge"], ops.scene_state = old, old_state
+        self.assertEqual((response["ok"], response["result"], go_on), (True, "done", True))
+        self.assertEqual(seen, [True, True])
+        self.assertFalse(server._state["busy"])
+
+    def test_a_failing_command_says_why(self):
+        def command():
+            raise RuntimeError("no such file")
+
+        old, old_state = server.COMMANDS["merge"], ops.scene_state
+        server.COMMANDS["merge"], ops.scene_state = command, dict
+        try:
+            response, _ = self.ask({"cmd": "merge", "token": "secret-token"})
+        finally:
+            server.COMMANDS["merge"], ops.scene_state = old, old_state
+        self.assertEqual((response["ok"], response["error"]), (False, "no such file"))
+        self.assertFalse(server._state["busy"])
+
+
+class NoThreadTests(unittest.TestCase):
+    """Python runs only on 3ds Max's main thread: a thread of the bridge would let Python's garbage collector free
+    values of MAXScript on it, and MAXScript's collection would crash on them later."""
+
+    def test_no_module_of_the_bridge_starts_a_thread(self):
+        word = re.compile(r"\b(threading|_thread|socketserver|concurrent\.futures|QThread|QThreadPool|asyncio)\b")
+        package = os.path.join(os.path.dirname(HERE), "olib_bridge")
+        for name in sorted(os.listdir(package)):
+            if name.endswith(".py"):
+                with open(os.path.join(package, name), encoding="utf-8") as fh:
+                    for line in fh:
+                        code = line.split("#")[0]
+                        self.assertIsNone(word.search(code), "%s: %s" % (name, line.strip()))
 
 
 class TokenTests(unittest.TestCase):

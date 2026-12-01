@@ -2,6 +2,14 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
+## In development
+
+- **No more "garbage collection" error in 3ds Max.** With OpenLibrary open, 3ds Max could show *An unknown error
+  occurred while MAXScript was performing garbage collection*, and after it every macro (Line, Box, Measure
+  Distance...) crashed until 3ds Max was restarted. The bridge answered the app on a thread of its own, and Python
+  could free values of MAXScript there. Now it answers on 3ds Max's own thread. While 3ds Max is busy (a heavy
+  scene, a render) it answers when it is done, and OpenLibrary keeps it in its list meanwhile.
+
 ## 0.1.3 — 2026-11-27
 
 - **The button in 3ds Max stays.** 3ds Max saves its interface when it closes, and it could save it without the
