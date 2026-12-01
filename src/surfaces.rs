@@ -782,6 +782,70 @@ pub fn build_textures(listing: &Listing) -> Vec<Texture> {
     out
 }
 
+/// The files of an HDRI tab: of two with one name, the first of these is the one shown.
+pub const HDRI_EXTS: [&str; 2] = ["hdr", "exr"];
+const PREVIEW_EXTS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
+/// An HDRI of an HDRI tab: the `.hdr` (or the `.exr` when there is no `.hdr` of that name), and its picture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hdri {
+    pub name: String,
+    pub folder: PathBuf,
+    pub path: PathBuf,
+    /// The picture beside it that shows it, if there is one: "X_16K.jpg", "X_preview.jpg".
+    pub preview: Option<PathBuf>,
+    pub mtime: u64,
+    /// The resolution its name says, in K ("16K"); 0 when it says none.
+    pub res: u32,
+}
+
+/// What ties an HDRI to its picture: its name without the resolution and words like "preview".
+fn hdri_key(stem: &str) -> String {
+    const SAMPLE: [&str; 7] = ["preview", "prev", "thumb", "thumbnail", "small", "lowres", "lr"];
+    let kept: Vec<String> =
+        words(&stem.to_lowercase()).into_iter().filter(|w| !w.is_empty() && resolution(w) == 0 && !SAMPLE.contains(&w.as_str())).collect();
+    kept.join("_")
+}
+
+/// The HDRIs of the folders: one card per name, with the picture of the same name (or name + "preview") of its
+/// folder as its preview. The pictures are not cards, nor are photos of other folders (a "backplates" folder).
+pub fn build_hdris(listing: &Listing) -> Vec<Hdri> {
+    let mut out = Vec::new();
+    for (folder, listed) in listing {
+        let files: Vec<(&str, &str, String, u64)> =
+            listed.files.iter().filter(|(f, _)| !f.starts_with("._")).map(|(f, m)| (f.as_str(), split_ext(f).0, split_ext(f).1, *m)).collect();
+        let previews: Vec<(String, &str)> =
+            files.iter().filter(|(_, _, ext, _)| PREVIEW_EXTS.contains(&ext.as_str())).map(|(f, stem, _, _)| (hdri_key(stem), *f)).collect();
+        // of "X.hdr" and "X.exr", "X.hdr"
+        let mut by_stem: BTreeMap<String, (usize, &str, &str, u64)> = BTreeMap::new();
+        for (f, stem, ext, mtime) in &files {
+            let Some(rank) = HDRI_EXTS.iter().position(|e| e == ext) else { continue };
+            let entry = by_stem.entry(stem.to_lowercase()).or_insert((rank, f, stem, *mtime));
+            if rank < entry.0 {
+                *entry = (rank, f, stem, *mtime);
+            }
+        }
+        // one HDRI and one picture in a folder go together, whatever they are called
+        let alone = by_stem.len() == 1 && previews.len() == 1;
+        for (_, f, stem, mtime) in by_stem.into_values() {
+            let key = hdri_key(stem);
+            // the same name; else the longest name its own starts with ("x_+22EV", "x_8K - 20 blur" have the one of
+            // "x"); else, alone in its folder, the only picture
+            let starts = |k: &String| !k.is_empty() && key.starts_with(&format!("{k}_"));
+            let preview = previews
+                .iter()
+                .find(|(k, _)| *k == key)
+                .or_else(|| previews.iter().filter(|(k, _)| starts(k)).max_by_key(|(k, _)| k.len()))
+                .or_else(|| previews.first().filter(|_| alone))
+                .map(|(_, p)| folder.join(p));
+            let res = words(&stem.to_lowercase()).iter().map(|w| resolution(w)).max().unwrap_or(0);
+            out.push(Hdri { name: stem.to_string(), folder: folder.clone(), path: folder.join(f), preview, mtime, res });
+        }
+    }
+    out.sort_by_cached_key(|h| (h.folder.to_string_lossy().to_lowercase(), h.name.to_lowercase()));
+    out
+}
+
 /// How a loose texture is loaded: "color", "normal", or "data" (linear).
 pub fn guess_role(file: &str) -> &'static str {
     match parse_name(file).channel {
@@ -1244,6 +1308,34 @@ mod tests {
         let tree = listing(&[(r"L:\Dirt", &["Smudge_01_roughness.jpg", "Leak.jpg", "notes.txt"])]);
         assert!(build_materials(&tree).is_empty());
         assert_eq!(build_textures(&tree).len(), 2);
+    }
+
+    #[test]
+    fn hdris_are_the_hdr_with_the_picture_beside_it() {
+        let tree = listing(&[
+            (r"L:\Light\3D Collective 01", &["HDRi_002_1704_16K.hdr", "HDRi_002_1704_16K.jpg", "HDRi_003_1719_16K.hdr", "Thumbs.db"]),
+            (r"L:\Light\3D Collective 02\8K", &["HDRi_067_1326_8K.hdr", "HDRi_067_1326_preview.jpg"]),
+            (r"L:\Light\PG\pg_skies__1409_v1", &["1409 Overcast.exr", "1409 Overcast.hdr"]),
+            (r"L:\Light\PG\pg_skies__1409_v1\backplates", &["R0000305.jpg", "R0000306.jpg"]),
+            (r"L:\Light\PG\pg_skies__0707", &["0707 Dawn Sun.exr"]),
+            (r"L:\Light\Studio", &["softbox.hdr", "look.jpg"]),
+            (r"L:\Light\Poly", &["kiara_3_morning_+22EV.hdr", "kiara_3_morning.png", "kiara_1_dawn_16k.hdr", "kiara_1_dawn.webp"]),
+        ]);
+        let found: Vec<(String, String, Option<String>)> =
+            build_hdris(&tree).iter().map(|h| (h.name.clone(), name_of(&h.path), h.preview.as_deref().map(name_of))).collect();
+        let want = [
+            ("HDRi_002_1704_16K", "HDRi_002_1704_16K.hdr", Some("HDRi_002_1704_16K.jpg")),
+            ("HDRi_003_1719_16K", "HDRi_003_1719_16K.hdr", None),
+            ("HDRi_067_1326_8K", "HDRi_067_1326_8K.hdr", Some("HDRi_067_1326_preview.jpg")),
+            ("0707 Dawn Sun", "0707 Dawn Sun.exr", None),
+            ("1409 Overcast", "1409 Overcast.hdr", None), // the .hdr of the two, and no photo of "backplates"
+            ("kiara_1_dawn_16k", "kiara_1_dawn_16k.hdr", Some("kiara_1_dawn.webp")),
+            ("kiara_3_morning_+22EV", "kiara_3_morning_+22EV.hdr", Some("kiara_3_morning.png")), // its name starts with the picture's
+            ("softbox", "softbox.hdr", Some("look.jpg")),                                        // one HDRI and one picture in a folder go together
+        ];
+        let want: Vec<(String, String, Option<String>)> =
+            want.iter().map(|(n, p, v)| (n.to_string(), p.to_string(), v.map(str::to_string))).collect();
+        assert_eq!(found, want);
     }
 
     #[test]

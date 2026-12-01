@@ -17,6 +17,8 @@ use std::time::Duration;
 pub const PORTS: std::ops::RangeInclusive<u16> = 47820..=47829;
 /// The bridge's protocol this app speaks.
 pub const PROTOCOL: u64 = 3;
+/// The bridge's protocol that puts an HDRI as the environment (`set_environment`).
+pub const PROTOCOL_ENVIRONMENT: u64 = 4;
 const TOKEN_FILE: &str = "bridge-token";
 
 /// What went wrong with a request.

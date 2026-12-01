@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 pub const FILE_NAME: &str = "settings.json";
 /// The kinds of tab: models, and the three kinds of surface.
-pub const KINDS: [&str; 4] = ["models", "materials", "textures", "interiors"];
+pub const KINDS: [&str; 5] = ["models", "materials", "textures", "interiors", "hdri"];
 /// What a tab shows when it opens: favourites and the rest, favourites only, or everything.
 pub const SHOW_MODES: [&str; 3] = ["both", "favorites", "all"];
 

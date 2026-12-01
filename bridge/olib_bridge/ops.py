@@ -591,6 +591,16 @@ def apply_interior(
     return result
 
 
+def set_environment(path):
+    """An HDRI as the environment of the scene: a spherical Bitmap in Rendering > Environment."""
+    path = _file(path, (".hdr", ".exr"), "HDRI")
+    focus_max()
+    with _undo("OpenLibrary: environment"):
+        name = str(rt.olib_setEnvironment(path))
+    rt.redrawViews()
+    return {"where": "environment", "name": name}
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Preview, open
 # ---------------------------------------------------------------------------------------------------------------

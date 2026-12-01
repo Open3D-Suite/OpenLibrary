@@ -508,6 +508,22 @@ texts! {
         "Modelos 3D";
     KindMaterials => "Materials",
         "Materiales";
+    KindHdri => "HDRI (environments)",
+        "HDRI (entornos)";
+    HintHdri => "The .hdr of the folders, with the picture of the same name as their preview. Drag one onto 3ds Max to have it as the environment of the scene.",
+        "Los .hdr de las carpetas, con la imagen del mismo nombre como preview. Arrastra uno a 3ds Max para ponerlo de entorno de la escena.";
+    CapHdri => "HDRI",
+        "HDRI";
+    HdriPreview => "Its preview: {file}",
+        "Su preview: {file}";
+    HdriNoPreview => "No picture beside it: its preview is made from the HDRI itself.",
+        "No tiene imagen al lado: su preview se hace del propio HDRI.";
+    ToEnvironment => "Use as environment",
+        "Poner de entorno";
+    MenuEnvironment => "Put it as the environment of the scene (Rendering › Environment), as a spherical map",
+        "Ponerlo de entorno de la escena (Rendering › Environment), como mapa esférico";
+    PutEnvironment => "{name} is the environment of the scene.",
+        "{name} es el entorno de la escena.";
     KindTextures => "Textures",
         "Texturas";
     KindInteriors => "Interiors (wParallax)",
