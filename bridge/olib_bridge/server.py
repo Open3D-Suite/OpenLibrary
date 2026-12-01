@@ -11,8 +11,9 @@
 - Everything runs on 3ds Max's main thread, the server too (Qt's QTcpServer): no Python runs on a thread of its
   own here. Python's garbage collector runs on whichever thread allocates; run on another thread, it would free
   values of MAXScript there, and MAXScript's own collection would then find them broken ("unknown error ...
-  garbage collection", and every macro failing after it). While 3ds Max is busy it does not answer: the app keeps
-  it in its list while its process is alive.
+  garbage collection", and every macro failing after it). Other plug-ins do run Python on threads of their own,
+  so the automatic collector is moved to this thread too (gcguard.py). While 3ds Max is busy it does not answer:
+  the app keeps it in its list while its process is alive.
 """
 
 import gc
@@ -22,7 +23,7 @@ import os
 
 from PySide6 import QtCore, QtNetwork
 
-from . import config, ops
+from . import config, gcguard, ops
 
 PROTOCOL = 3
 PORTS = range(47820, 47830)
@@ -255,6 +256,7 @@ def start():
     _max_version["year"] = ops.max_version()
     _token["value"] = config.token()
     ops.watch_state(True)
+    gcguard.start()  # Python's collection only here: other plug-ins run Python on threads of their own
     refresh_state()
     local = QtNetwork.QHostAddress(QtNetwork.QHostAddress.SpecialAddress.LocalHost)
     for port in PORTS:
@@ -277,6 +279,7 @@ def stop():
         ops.watch_state(False)
     except Exception as error:  # noqa: BLE001 - stopping goes on whatever 3ds Max says
         print("OpenLibrary: %s" % error)
+    gcguard.stop()
     if _server is not None:
         for connection in list(_server.connections):
             connection.close()
