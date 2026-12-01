@@ -13,7 +13,7 @@ from ctypes import wintypes
 
 from . import config
 
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 
 
 def start():
