@@ -113,6 +113,21 @@ pub fn prepare(what: &MergeWhat<'_>, info: &MaxInfo, imp: &Value, roots: &[PathB
     Prepared::Ready { request: MergeRequest { cmd: "merge_proxy", args, used }, moved }
 }
 
+/// The 3ds Max that answered, and those known before that did not but whose process still runs: the bridge answers
+/// on 3ds Max's main thread, so a 3ds Max busy with a heavy scene says nothing until it is done. Those are kept, as
+/// busy.
+pub fn with_silent(answered: Vec<MaxInfo>, before: &[MaxInfo], alive: impl Fn(u32) -> bool) -> Vec<MaxInfo> {
+    let mut found = answered;
+    for old in before {
+        let known = found.iter().any(|m| m.port == old.port || m.pid == old.pid);
+        if !known && alive(old.pid) {
+            found.push(MaxInfo { busy: true, ..old.clone() });
+        }
+    }
+    found.sort_by_key(|m| m.port);
+    found
+}
+
 /// Where the answer to [`MaxSession::request`] arrives.
 pub type MaxReply = Receiver<Result<Value, MaxError>>;
 
@@ -148,10 +163,10 @@ impl MaxSession {
             let (plain, maxes, top) = (plain.clone(), maxes.clone(), front.clone());
             std::thread::spawn(move || {
                 loop {
-                    let found = maxlink::discover(&plain);
-                    let pids: Vec<u32> = found.iter().map(|m| m.pid).collect();
+                    let answered = maxlink::discover(&plain);
                     let changed = match maxes.lock() {
                         Ok(mut list) => {
+                            let found = with_silent(answered, &list, crate::platform::process_alive);
                             let changed = *list != found;
                             *list = found;
                             changed
@@ -161,6 +176,7 @@ impl MaxSession {
                     if changed {
                         wake();
                     }
+                    let pids: Vec<u32> = maxes.lock().map(|l| l.iter().map(|m| m.pid).collect()).unwrap_or_default();
                     // with several open, which one is in front is looked at more often
                     for _ in 0..4 {
                         if pids.len() > 1 {
@@ -283,6 +299,19 @@ mod tests {
 
     fn max(engine: Engine) -> MaxInfo {
         MaxInfo { port: 47820, pid: 7, year: 2026, engine, file: String::new(), protocol: 1, busy: false }
+    }
+
+    #[test]
+    fn a_busy_max_that_does_not_answer_stays_while_it_runs() {
+        let (a, b) = (MaxInfo { port: 47820, pid: 7, ..max(Engine::Corona) }, MaxInfo { port: 47821, pid: 8, ..max(Engine::VRay) });
+        let before = [a.clone(), b.clone()];
+        // b does not answer: kept as busy while its process runs, dropped when it has closed
+        let kept = with_silent(vec![a.clone()], &before, |pid| pid == 8);
+        assert_eq!(kept, [a.clone(), MaxInfo { busy: true, ..b.clone() }]);
+        assert_eq!(with_silent(vec![a.clone()], &before, |_| false), vec![a.clone()]);
+        // what answers is what counts, and a new one comes in
+        let c = MaxInfo { port: 47822, pid: 9, ..max(Engine::Other) };
+        assert_eq!(with_silent(vec![c.clone(), b.clone()], &before, |_| true), [MaxInfo { busy: true, ..a }, b, c]);
     }
 
     fn what(asset: &Asset, kind: MergeKind) -> MergeWhat<'_> {
