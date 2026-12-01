@@ -2,7 +2,7 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
-## In development
+## 0.1.4 — 2026-12-01
 
 - **No more "garbage collection" error in 3ds Max.** With OpenLibrary open, 3ds Max could show *An unknown error
   occurred while MAXScript was performing garbage collection*, and after it every macro (Line, Box, Measure
