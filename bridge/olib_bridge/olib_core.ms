@@ -14,7 +14,9 @@
 */
 
 global olib_placeData
-struct olib_PlaceStruct (nodes = #(), roots = #(), anchor = [0,0,0], onSurface = true, placed = false, clicked = false, midAbort = false, midWas = false)
+-- surfaces / lows / highs: the objects a model may rest on, and their boxes in world space, noted once when placing
+-- starts (the scene does not change meanwhile but for the model itself)
+struct olib_PlaceStruct (nodes = #(), roots = #(), anchor = [0,0,0], onSurface = true, placed = false, clicked = false, midAbort = false, midWas = false, surfaces = #(), lows = #(), highs = #())
 
 -- Whether the mouse wheel (the middle button) is pressed right now.
 global olib_ctlClass, olib_btnMiddle
@@ -197,25 +199,80 @@ fn olib_merge f assetName doGroup layerMode objDups mtlDups lights cameras =
 --   Right button / Esc = end
 --   Ctrl               = ignore surfaces, grid only
 -- ---------------------------------------------------------------------------
+-- What a model does not rest on: what scatters or builds many objects (Forest Pack, RailClone, scatters,
+-- particles). Asking them for a hit at every move of the mouse is heavy, and done for the whole scene it once came
+-- with MAXScript's "unknown error ... garbage collection" in a scene with Forest Pack.
+fn olib_isSurface n =
+(
+    if not (isValidNode n) or n.isHidden or (superclassof n) != GeometryClass then return false
+    local c = toLower ((classof n) as string)
+    for word in #("forest", "railclone", "scatter", "tyflow", "particle", "pflow", "pf_source", "hair", "fur") do
+        if (findString c word) != undefined then return false
+    true
+)
+
+-- The objects and their boxes, once, when placing starts.
+fn olib_noteSurfaces =
+(
+    local skip = olib_placeData.nodes
+    olib_placeData.surfaces = #()
+    olib_placeData.lows = #()
+    olib_placeData.highs = #()
+    for n in geometry where (findItem skip n) == 0 and (olib_isSurface n) do
+    (
+        append olib_placeData.surfaces n
+        append olib_placeData.lows n.min
+        append olib_placeData.highs n.max
+    )
+)
+
+-- Whether the ray goes through the box (slabs), so that only those objects are asked.
+fn olib_rayHitsBox r lo hi =
+(
+    local tNear = -1e30
+    local tFar = 1e30
+    local p = r.pos
+    local d = r.dir
+    for k = 1 to 3 do
+    (
+        if (abs d[k]) < 1e-9 then
+        (
+            if p[k] < lo[k] or p[k] > hi[k] then return false
+        )
+        else
+        (
+            local t1 = (lo[k] - p[k]) / d[k]
+            local t2 = (hi[k] - p[k]) / d[k]
+            if t1 > t2 then ( local t = t1; t1 = t2; t2 = t )
+            if t1 > tNear then tNear = t1
+            if t2 < tFar then tFar = t2
+            if tNear > tFar or tFar < 0 then return false
+        )
+    )
+    true
+)
+
 fn olib_surfacePoint =
 (
     local best = undefined
-    try
+    local r = mapScreenToWorldRay mouse.pos
+    local bestD = 1e30
+    local s = olib_placeData.surfaces
+    for i = 1 to s.count where (isValidNode s[i]) and (olib_rayHitsBox r olib_placeData.lows[i] olib_placeData.highs[i]) do
     (
-        local r = mapScreenToWorldRay mouse.pos
-        local hits = intersectRayScene r
-        local bestD = 1e30
-        for h in hits do
+        local h = try (intersectRay s[i] r) catch
         (
-            local nd = h[1]
-            if (findItem olib_placeData.nodes nd) == 0 and not nd.isHidden then
-            (
-                local d = distance r.pos h[2].pos
-                if d < bestD then ( bestD = d; best = h[2].pos )
-            )
+            -- said once, and placing goes on on the grid: an error here is not hidden
+            format "OpenLibrary: surfaces are left out while placing (%: %)\n" s[i].name (getCurrentException())
+            olib_placeData.onSurface = false
+            return undefined
+        )
+        if h != undefined then
+        (
+            local d = distance r.pos h.pos
+            if d < bestD then ( bestD = d; best = h.pos )
         )
     )
-    catch ()
     best
 )
 
@@ -279,6 +336,7 @@ fn olib_place nodes onSurface multi =
     local bb = olib_bbox nodes
     local anchor = [(bb[1].x + bb[2].x) / 2.0, (bb[1].y + bb[2].y) / 2.0, bb[1].z]
     olib_placeData = olib_PlaceStruct nodes:nodes roots:(olib_roots nodes) anchor:anchor onSurface:onSurface
+    if onSurface then olib_noteSurfaces()
     local placedNodes = #()
     local done = false
     local quickAborts = 0
@@ -291,13 +349,20 @@ fn olib_place nodes onSurface multi =
         olib_placeData.clicked = false
         olib_placeData.midAbort = false
         local t0 = timeStamp()
-        try ( mouseTrack trackCallback:olib_trackCB ) catch ()
+        try ( mouseTrack trackCallback:olib_trackCB ) catch ( format "OpenLibrary: placing stopped (%)\n" (getCurrentException()); done = true )
         -- Interrupted by the wheel: turn and go on. The right button, Esc or anything else ends.
         local midClick = (olib_placeData.midAbort or olib_midDown()) and not keyboard.escPressed
         if olib_placeData.clicked then
         (
             quickAborts = 0
             join placedNodes olib_placeData.nodes
+            -- what was placed is a surface for the next copy
+            for n in olib_placeData.nodes where (olib_isSurface n) do
+            (
+                append olib_placeData.surfaces n
+                append olib_placeData.lows n.min
+                append olib_placeData.highs n.max
+            )
             if not multi then done = true
             else
             (

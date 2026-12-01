@@ -2,6 +2,14 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
+## In development
+
+- **Placing a model in heavy scenes.** While a model followed the mouse, every movement asked every object of the
+  scene, Forest Pack and RailClone among them, whether the mouse was over it, and a failure there was hidden. It
+  came with the MAXScript *garbage collection* error in scenes with Forest Pack. Now only the visible geometry the
+  pointer is over is asked, scatters are left out, and a failure is said in the Listener: placing goes on on the
+  grid.
+
 ## 0.1.5 — 2026-12-01
 
 - **The "garbage collection" error, also from other plug-ins.** 0.1.4 took the bridge's own thread away, but
