@@ -16,11 +16,12 @@ pub const MIN_YEAR: u32 = 2025;
 pub const STARTUP_NAME: &str = "open3d_openlibrary.ms";
 
 /// The bridge's files: where each goes under `scripts\Open3D\OpenLibrary`, and its content.
-pub const FILES: [(&str, &[u8]); 17] = [
+pub const FILES: [(&str, &[u8]); 18] = [
     ("olib_bridge/__init__.py", include_bytes!("../bridge/olib_bridge/__init__.py")),
     ("olib_bridge/config.py", include_bytes!("../bridge/olib_bridge/config.py")),
     ("olib_bridge/ops.py", include_bytes!("../bridge/olib_bridge/ops.py")),
     ("olib_bridge/server.py", include_bytes!("../bridge/olib_bridge/server.py")),
+    ("olib_bridge/gcguard.py", include_bytes!("../bridge/olib_bridge/gcguard.py")),
     ("olib_bridge/toolbar.py", include_bytes!("../bridge/olib_bridge/toolbar.py")),
     ("olib_bridge/olib_core.ms", include_bytes!("../bridge/olib_bridge/olib_core.ms")),
     ("olib_bridge/olib_materials.ms", include_bytes!("../bridge/olib_bridge/olib_materials.ms")),

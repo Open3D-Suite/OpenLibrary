@@ -2,6 +2,13 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
+## In development
+
+- **The "garbage collection" error, also from other plug-ins.** 0.1.4 took the bridge's own thread away, but
+  other plug-ins of 3ds Max run Python on threads of their own (Connecter, Poliigon...), and Python could still
+  free values of MAXScript on them. Now, while OpenLibrary's bridge runs, Python cleans up only on 3ds Max's own
+  thread, for every plug-in.
+
 ## 0.1.4 — 2026-12-01
 
 - **No more "garbage collection" error in 3ds Max.** With OpenLibrary open, 3ds Max could show *An unknown error
