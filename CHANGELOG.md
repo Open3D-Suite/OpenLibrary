@@ -2,7 +2,7 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
-## In development
+## 0.1.6 — 2026-12-01
 
 - **HDRI tabs.** A tab can now hold HDRIs (*Settings › Tabs › Contents: HDRI*). It shows each `.hdr` (or the
   `.exr` when there is no `.hdr` of that name) once, with the picture of the same name beside it as its preview
