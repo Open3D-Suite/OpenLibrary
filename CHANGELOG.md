@@ -2,7 +2,7 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
-## In development
+## 0.1.5 — 2026-12-01
 
 - **The "garbage collection" error, also from other plug-ins.** 0.1.4 took the bridge's own thread away, but
   other plug-ins of 3ds Max run Python on threads of their own (Connecter, Poliigon...), and Python could still
