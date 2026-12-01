@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod favorites;
 pub mod foldericons;
 pub mod foldertree;
+pub mod hdrthumb;
 pub mod interiors;
 pub mod kit;
 pub mod library;

@@ -65,6 +65,10 @@ fn decode_file(src: &Path, side: u32) -> Option<DynamicImage> {
     {
         return Some(img);
     }
+    if src.extension().is_some_and(|e| e.eq_ignore_ascii_case("hdr")) {
+        // an HDRI may be 14000 pixels wide: read row by row, never whole
+        return crate::hdrthumb::thumbnail(src, side).map(DynamicImage::ImageRgb8);
+    }
     image::ImageReader::open(src).ok()?.with_guessed_format().ok()?.decode().ok()
 }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The tabs of materials, textures and interiors: folders, cards, the options they are sent with and what is
+//! The tabs of materials, textures, interiors and HDRIs: folders, cards, the options they are sent with and what is
 //! known of the selected one. Cards are dragged onto 3ds Max.
 
 use crate::badges;
@@ -10,11 +10,11 @@ use crate::interiors::{self, Light, Room};
 use crate::kit::{self, Kind};
 use crate::library::{hidden_folders, norm_key};
 use crate::max_session::{MaxReply, MaxSession};
-use crate::maxlink::{MaxError, MaxInfo, PROTOCOL};
+use crate::maxlink::{MaxError, MaxInfo, PROTOCOL, PROTOCOL_ENVIRONMENT};
 use crate::open3d_settings::Language;
 use crate::settings::Settings;
 use crate::surface_prefs::{self as prefs, Mapping};
-use crate::surfaces::{self, Aspect, Channel, Material, Res, SurfaceIndex, Texture};
+use crate::surfaces::{self, Aspect, Channel, Hdri, Material, Res, SurfaceIndex, Texture};
 use crate::task::{Task, Wake};
 use crate::texts::{Text, fill};
 use crate::thumbs::ThumbLoader;
@@ -34,6 +34,7 @@ pub enum Surface {
     Material(Arc<Material>),
     Texture(Arc<Texture>),
     Room(Arc<Room>),
+    Hdri(Arc<Hdri>),
 }
 
 impl Surface {
@@ -42,6 +43,7 @@ impl Surface {
             Self::Material(m) => &m.name,
             Self::Texture(t) => &t.name,
             Self::Room(r) => &r.name,
+            Self::Hdri(h) => &h.name,
         }
     }
 
@@ -50,6 +52,7 @@ impl Surface {
             Self::Material(m) => &m.folder,
             Self::Texture(t) => &t.folder,
             Self::Room(r) => &r.folder,
+            Self::Hdri(h) => &h.folder,
         }
     }
 
@@ -58,6 +61,7 @@ impl Surface {
             Self::Material(m) => m.key(),
             Self::Texture(t) => norm_key(&t.path),
             Self::Room(r) => r.key.clone(),
+            Self::Hdri(h) => norm_key(&h.path),
         }
     }
 
@@ -66,6 +70,7 @@ impl Surface {
             Self::Material(m) => m.mtime,
             Self::Texture(t) => t.mtime,
             Self::Room(r) => r.mtime,
+            Self::Hdri(h) => h.mtime,
         }
     }
 
@@ -74,6 +79,8 @@ impl Surface {
             Self::Material(m) => m.thumb_source(),
             Self::Texture(t) => Some(t.path.clone()),
             Self::Room(r) => r.thumb_source(light).cloned(),
+            // its picture, or the HDRI itself (hdrthumb reads it row by row)
+            Self::Hdri(h) => Some(h.preview.clone().unwrap_or_else(|| h.path.clone())),
         }
     }
 
@@ -82,6 +89,7 @@ impl Surface {
             Self::Material(m) => m.mat_file.clone().or_else(|| m.pick(Res::Highest).into_values().next()).unwrap_or_else(|| m.folder.clone()),
             Self::Texture(t) => t.path.clone(),
             Self::Room(r) => r.pick(Light::Day, Res::Highest).cloned().unwrap_or_else(|| r.folder.clone()),
+            Self::Hdri(h) => h.path.clone(),
         }
     }
 
@@ -196,6 +204,7 @@ fn read_view(kind: &str, index: &SurfaceIndex) -> View {
             list.into_iter().map(|m| Surface::Material(Arc::new(m))).collect()
         }
         "textures" => surfaces::build_textures(&index.listing).into_iter().map(|t| Surface::Texture(Arc::new(t))).collect(),
+        "hdri" => surfaces::build_hdris(&index.listing).into_iter().map(|h| Surface::Hdri(Arc::new(h))).collect(),
         _ => interiors::build_interiors(&index.listing, &index.roots).into_iter().map(|r| Surface::Room(Arc::new(r))).collect(),
     };
     let card = |item: Surface| {
@@ -416,7 +425,8 @@ impl SurfacePanel {
             *tools.notice = Some(self.t(Text::NoMax).to_string());
             return;
         };
-        if info.protocol < PROTOCOL {
+        let least = if self.kind == "hdri" { PROTOCOL_ENVIRONMENT } else { PROTOCOL };
+        if info.protocol < least {
             *tools.notice = Some(self.t(Text::BridgeTooOld).to_string());
             return;
         }
@@ -434,6 +444,7 @@ impl SurfacePanel {
                     return;
                 }
             },
+            Surface::Hdri(h) => ("set_environment", json!({"path": h.path.display().to_string()})),
             Surface::Texture(_) => {
                 let list: Vec<Texture> = items.iter().filter_map(|i| if let Surface::Texture(t) = i { Some((**t).clone()) } else { None }).collect();
                 ("add_textures", prefs::add_textures(settings, &list, self.size, target))
@@ -685,6 +696,13 @@ impl SurfacePanel {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.add_enabled_ui(!self.selected.is_empty(), |ui| {
+                    if self.kind == "hdri" {
+                        let env = kit::button(ui, Kind::Primary, Some("check"), self.t(Text::ToEnvironment));
+                        if env.on_hover_text(self.t(Text::MenuEnvironment)).clicked() {
+                            target = Some("environment");
+                        }
+                        return;
+                    }
                     let apply = self.t(if self.kind == "textures" { Text::QuickMaterial } else { Text::Apply });
                     if kit::button(ui, Kind::Primary, Some("check"), apply).on_hover_text(self.t(Text::MenuToSelection)).clicked() {
                         target = Some("selection");
@@ -733,6 +751,9 @@ impl SurfacePanel {
 
     /// What goes to 3ds Max with the cards.
     fn option_row(&mut self, ui: &mut egui::Ui, tools: &mut Tools<'_>) {
+        if self.kind == "hdri" {
+            return; // an HDRI goes as it is
+        }
         ui.horizontal_wrapped(|ui| {
             ui.set_row_height(28.0);
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -843,6 +864,7 @@ impl SurfacePanel {
             ui.weak(self.t(match self.kind.as_str() {
                 "materials" => Text::HintMaterials,
                 "textures" => Text::HintTextures,
+                "hdri" => Text::HintHdri,
                 _ => Text::HintInteriors,
             }));
             return;
@@ -870,6 +892,14 @@ impl SurfacePanel {
                 ui.weak(fill(self.t(Text::TextureRole), &[("role", &self.t(if role == "color" { Text::RoleColor } else { Text::RoleData }))]));
             }
             Surface::Room(r) => self.room_detail(ui, r, light, tools.settings),
+            Surface::Hdri(h) => {
+                kit::caption(ui, self.t(Text::CapHdri));
+                ui.label(file_name(&h.path));
+                ui.weak(match &h.preview {
+                    Some(p) => fill(self.t(Text::HdriPreview), &[("file", &file_name(p))]),
+                    None => self.t(Text::HdriNoPreview).to_string(),
+                });
+            }
         }
         ui.add_space(10.0);
         let width = ui.available_width();
@@ -1032,6 +1062,9 @@ impl SurfacePanel {
             entries.push(("plane", Text::MenuWindow));
         }
         entries.push(("slate", Text::MenuToSlate));
+        if self.kind == "hdri" {
+            entries = vec![("environment", Text::MenuEnvironment)];
+        }
         for (target, text) in entries {
             if ui.button(self.t(text)).clicked() {
                 let info = tools.max.target();
@@ -1151,6 +1184,7 @@ impl SurfacePanel {
             },
             Surface::Room(r) => self.room_text(r),
             Surface::Texture(_) => folder,
+            Surface::Hdri(_) => folder,
         }
     }
 
@@ -1162,7 +1196,7 @@ impl SurfacePanel {
                 let balls = prefs::option(settings, "balls").and_then(Value::as_bool).unwrap_or(true);
                 match item {
                     Surface::Material(m) if m.preview.is_none() && balls => badges::ball(painter, area, texture),
-                    Surface::Texture(_) => crate::app::picture(painter, area, texture),
+                    Surface::Texture(_) | Surface::Hdri(_) => crate::app::picture(painter, area, texture),
                     _ => cover(painter, area, texture),
                 }
                 return;
@@ -1195,6 +1229,7 @@ impl SurfacePanel {
             Surface::Material(m) => m.top_res(),
             Surface::Room(r) => r.top_res(),
             Surface::Texture(_) => 0,
+            Surface::Hdri(h) => h.res,
         };
         if top_res > 0 {
             x = badges::resolution(painter, egui::pos2(x, top), size, top_res) + 4.0;
@@ -1317,6 +1352,7 @@ fn put_text(result: &Value, kind: &str, lang: Language) -> String {
             }
         }
         "plane" => fill(Text::PutWindow.get(lang), &values),
+        "environment" => fill(Text::PutEnvironment.get(lang), &values),
         "slate" if count == 0 => Text::PutNoSlate.get(lang).to_string(),
         "slate" => match get("added") {
             Some(added) if added < count => fill(Text::PutSlateFound.get(lang), &[("count", &(count - added))]),

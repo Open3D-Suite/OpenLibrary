@@ -838,3 +838,17 @@ fn olib_instanceOf nodes id kind =
 )
 
 format "OpenLibrary: MAXScript core loaded\n"
+
+-- ---------------------------------------------------------------------------
+-- An HDRI as the environment: a Bitmap with spherical environment mapping, which every renderer reads.
+-- ---------------------------------------------------------------------------
+fn olib_setEnvironment f =
+(
+    local name = getFilenameFile f
+    local map = Bitmaptexture filename:f name:name
+    map.coords.mappingType = 1 -- environment
+    map.coords.mapping = 0 -- spherical
+    environmentMap = map
+    useEnvironmentMap = true
+    name
+)

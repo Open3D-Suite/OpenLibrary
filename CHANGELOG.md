@@ -4,6 +4,12 @@ What changed for users in each version of OpenLibrary, newest first.
 
 ## In development
 
+- **HDRI tabs.** A tab can now hold HDRIs (*Settings › Tabs › Contents: HDRI*). It shows each `.hdr` (or the
+  `.exr` when there is no `.hdr` of that name) once, with the picture of the same name beside it as its preview
+  (also "_preview", or a name its own starts with, like "x_+22EV"); the pictures and photos such as backplates
+  are not cards. An HDRI without a picture is shown from the HDRI itself, read in small pieces even at 14000
+  pixels. *Use as environment*, or dragging it onto 3ds Max, puts it as the environment of the scene, as a
+  spherical map.
 - **Placing a model in heavy scenes.** While a model followed the mouse, every movement asked every object of the
   scene, Forest Pack and RailClone among them, whether the mouse was over it, and a failure there was hidden. It
   came with the MAXScript *garbage collection* error in scenes with Forest Pack. Now only the visible geometry the

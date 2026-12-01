@@ -278,7 +278,7 @@ impl SettingsWindow {
                 tab.insert("name".into(), name.into());
             }
         });
-        let kinds = [Text::KindModels, Text::KindMaterials, Text::KindTextures, Text::KindInteriors].map(|t| t.get(lang));
+        let kinds = [Text::KindModels, Text::KindMaterials, Text::KindTextures, Text::KindInteriors, Text::KindHdri].map(|t| t.get(lang));
         let shows = [Text::ShowBoth, Text::ShowFavorites, Text::ShowAll].map(|t| t.get(lang));
         let kinds: Vec<(&str, &str)> = KINDS.into_iter().zip(kinds).collect();
         let shows: Vec<(&str, &str)> = SHOW_MODES.into_iter().zip(shows).collect();
