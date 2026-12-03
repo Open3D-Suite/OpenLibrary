@@ -2,6 +2,20 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
+## In development
+
+- **The "garbage collection" error after a long session: found and fixed.** Each model put into the scene left
+  a broken step in 3ds Max's undo list. Ctrl+Z right after a merge closed 3ds Max, and after a while of work,
+  when 3ds Max let go of that step (20 more actions later), MAXScript's memory broke: *An unknown error occurred
+  while MAXScript was performing garbage collection*, macros failing, maps not loading, until 3ds Max was
+  restarted. It did not depend on other plug-ins. Merges no longer leave that step. Ctrl+Z never took a merged
+  model away (3ds Max does not undo merges): to take it away, delete it. Install the new bridge in every 3ds Max
+  (OpenLibrary offers it when it opens) and restart 3ds Max.
+- **Closing a large preview no longer freezes OpenLibrary.** Closing the large view of a card (double click)
+  waited until its picture had finished loading; a large HDRI on the server could take long, and OpenLibrary
+  looked as if it had hung or closed. Now it closes at once, and going through the cards quickly loads only the
+  one you stop at.
+
 ## 0.1.6 — 2026-12-01
 
 - **HDRI tabs.** A tab can now hold HDRIs (*Settings › Tabs › Contents: HDRI*). It shows each `.hdr` (or the

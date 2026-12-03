@@ -73,7 +73,12 @@ def load_core():
 @contextlib.contextmanager
 def _undo(label):
     """An undo block of 3ds Max. pymxs.undo swallows the exceptions inside it: they are kept and raised again
-    on the way out, so that the app gets the error instead of an empty result."""
+    on the way out, so that the app gets the error instead of an empty result.
+
+    Never around a merge (mergeMAXFile): pymxs.undo leaves a broken record of it in the undo list. Ctrl+Z on it
+    crashes 3ds Max, and when the list drops it (after 20 more steps, in a long session) it breaks MAXScript's
+    memory: "unknown error ... garbage collection", and every macro failing until 3ds Max is restarted.
+    MAXScript's own undo block, or none, is fine; a merge cannot be undone either way."""
     caught = []
     with pymxs.undo(True, label):
         try:
@@ -246,23 +251,28 @@ def merge(max_path, asset_name, imp, place=True, relink_dirs=None, asset_id=""):
     asset_id = _asset_id(asset_id)
     imp = _import_settings(imp)
     focus_max()
-    with _undo("OpenLibrary: Merge " + str(asset_name)):
-        nodes = rt.olib_merge(
-            max_path,
-            str(asset_name),
-            bool(imp.get("group", True)),
-            str(imp.get("layer_mode", "asset")),
-            str(imp.get("object_dups", "autorename")),
-            str(imp.get("material_dups", "scene")),
-            bool(imp.get("import_lights", False)),
-            bool(imp.get("import_cameras", False)),
-        )
-        if asset_id and len(nodes):
-            rt.olib_tag(nodes, asset_id, "model")
-        if relink_dirs and len(nodes):
-            relink_scene(relink_dirs)
-        if place and len(nodes):
-            nodes = rt.olib_place(nodes, bool(imp.get("place_on_surface", True)), bool(imp.get("place_multiple", True)))
+    # no undo block of pymxs here (see _undo)
+    nodes = rt.olib_merge(
+        max_path,
+        str(asset_name),
+        bool(imp.get("group", True)),
+        str(imp.get("layer_mode", "asset")),
+        str(imp.get("object_dups", "autorename")),
+        str(imp.get("material_dups", "scene")),
+        bool(imp.get("import_lights", False)),
+        bool(imp.get("import_cameras", False)),
+    )
+    return _after_merge(nodes, asset_id, "model", imp, place, relink_dirs)
+
+
+def _after_merge(nodes, asset_id, kind, imp, place, relink_dirs):
+    """The mark, the lost paths and the placing of what a merge (or a new instance) brought. -> how many objects."""
+    if asset_id and len(nodes):
+        rt.olib_tag(nodes, asset_id, kind)
+    if relink_dirs and len(nodes):
+        relink_scene(relink_dirs)
+    if place and len(nodes):
+        nodes = rt.olib_place(nodes, bool(imp.get("place_on_surface", True)), bool(imp.get("place_multiple", True)))
     rt.redrawViews()
     return len(nodes)
 
@@ -276,25 +286,18 @@ def merge_as_proxy(max_path, asset_name, engine, imp, proxy_dir, place=True, rel
     if not isinstance(proxy_dir, str) or not os.path.isabs(proxy_dir):
         raise RuntimeError("The folder for the proxy is not valid.")
     focus_max()
-    with _undo("OpenLibrary: Proxy " + str(asset_name)):
-        nodes = rt.olib_mergeProxy(
-            max_path,
-            str(asset_name),
-            proxy_dir,
-            str(imp.get("proxy_mode", "single")),
-            engine,
-            str(imp.get("layer_mode", "asset")),
-            str(imp.get("material_dups", "scene")),
-            str(imp.get("proxy_display", "preview")),
-        )
-        if asset_id and len(nodes):
-            rt.olib_tag(nodes, asset_id, "proxy")
-        if relink_dirs and len(nodes):
-            relink_scene(relink_dirs)
-        if place and len(nodes):
-            nodes = rt.olib_place(nodes, bool(imp.get("place_on_surface", True)), bool(imp.get("place_multiple", True)))
-    rt.redrawViews()
-    return len(nodes)
+    # no undo block of pymxs here (see _undo)
+    nodes = rt.olib_mergeProxy(
+        max_path,
+        str(asset_name),
+        proxy_dir,
+        str(imp.get("proxy_mode", "single")),
+        engine,
+        str(imp.get("layer_mode", "asset")),
+        str(imp.get("material_dups", "scene")),
+        str(imp.get("proxy_display", "preview")),
+    )
+    return _after_merge(nodes, asset_id, "proxy", imp, place, relink_dirs)
 
 
 def check_asset(asset_id, asset_name):
@@ -310,15 +313,12 @@ def instance_asset(asset_id, asset_name, kind, imp):
     if kind not in ("proxy", "model"):
         raise RuntimeError("The kind is not valid.")
     focus_max()
+    found = rt.olib_findAsset(asset_id, str(asset_name), kind)
+    if not len(found):
+        raise RuntimeError("It is not in the scene any more.")
     with _undo("OpenLibrary: Instance " + str(asset_name)):
-        found = rt.olib_findAsset(asset_id, str(asset_name), kind)
-        if not len(found):
-            raise RuntimeError("It is not in the scene any more.")
         nodes = rt.olib_instanceOf(found, asset_id, kind)
-        if len(nodes):
-            nodes = rt.olib_place(nodes, bool(imp.get("place_on_surface", True)), bool(imp.get("place_multiple", True)))
-    rt.redrawViews()
-    return len(nodes)
+    return _after_merge(nodes, "", kind, imp, True, None)
 
 
 # ---------------------------------------------------------------------------------------------------------------
