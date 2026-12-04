@@ -2,7 +2,7 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
-## In development
+## 0.1.7 — 2026-12-04
 
 - **The "garbage collection" error after a long session: found and fixed.** Each model put into the scene left
   a broken step in 3ds Max's undo list. Ctrl+Z right after a merge closed 3ds Max, and after a while of work,
