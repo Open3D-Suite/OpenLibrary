@@ -53,7 +53,8 @@ Update it in the same commit as a change that makes it old.
 - `src/ui_setup.rs`: the welcome of the first time (`olib_welcome_done`): workspace, bridge with its button, shortcuts.
   `src/shortcuts.rs`: the shortcuts, made by Windows' PowerShell with the paths in environment variables.
 - `src/ui_settings.rs`: the settings window (a draft until it is accepted, but the bridge). `src/quicklook.rs`: the
-  image of a card, large.
+  image of a card, large (one `Loader` thread, the last card asked wins; closing never waits for a large image
+  still loading from the NAS).
 - `src/ui_catalog.rs`, `src/ui_missing.rs`: the windows to catalogue a download and for the missing files.
 - `src/max_session.rs`: the window's side of 3ds Max: `MaxSession` (discovery every 3 s, the bridge prompt,
   `install`, `request` on a thread, the 3ds Max in front) and `prepare`, which builds a merge (it reads the disk).
@@ -83,7 +84,12 @@ Update it in the same commit as a change that makes it old.
   MAXScript values there and MAXScript's collection crashes later; a test fails on `threading`. Other plug-ins
   do run Python on threads (Connecter's listener, download pools), so `gcguard.py` turns Python's automatic
   collector off and collects from a `QTimer` of the main thread, at Python's own thresholds. A busy 3ds Max
-  does not answer: `max_session::with_silent` keeps it, busy, while its process runs), `ops.py`,
+  does not answer: `max_session::with_silent` keeps it, busy, while its process runs), `ops.py` (`_undo` is
+  `pymxs.undo`, and **never around a merge**: `mergeMAXFile` inside `pymxs.undo` leaves a broken undo record;
+  Ctrl+Z on it crashes 3ds Max, and when the 20-step undo list drops it MAXScript's heap breaks, which is the
+  "unknown error ... garbage collection" of long sessions. MAXScript's `undo on`, or no block, is fine; a merge is
+  not undoable anyway. Materials, environment and new instances under `pymxs.undo` were checked with Ctrl+Z;
+  `tests/test_ops.py` fails if a merge goes back into it),
   `toolbar.py` (the button, written into the `.cuix` of 3ds Max beside OpenManager's, with a backup, and put back at each start while it is wanted: a 3ds Max that closes saves its interface, and one opened before the button was put saves it without it), `olib_core.ms` and `olib_materials.ms` (every global starts with `olib_`), `config.py` (decrypts the token). It lives beside the
   Python version's bridge (`scripts\OpenLibrary`, ports 47800-47809, prefix `olb_`) without touching it.
   `bridge/tests` run without 3ds Max, with stand-ins for pymxs and Qt.

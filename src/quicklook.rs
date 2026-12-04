@@ -2,12 +2,14 @@
 //! The quick look: the image of a card, large, over the window; the arrows go to the cards beside it.
 
 use crate::open3d_settings::Language;
-use crate::task::{Task, Wake};
+use crate::task::Wake;
 use crate::texts::Text;
 use crate::thumbs;
 use eframe::egui::{self, TextureHandle, TextureOptions, Vec2};
 use image::RgbaImage;
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// The longest side of the image, in pixels.
 const LARGE: u32 = 2048;
@@ -15,27 +17,102 @@ const LARGE: u32 = 2048;
 /// A card: its name and where its image is.
 pub type Look = (String, Option<PathBuf>);
 
+/// What the loader is asked: the last card wanted, and whether the quick look is still open.
+struct Wanted {
+    next: Option<(usize, PathBuf)>,
+    open: bool,
+}
+
+/// Loads one image at a time on a thread of its own. The last card asked for is the one loaded next (going
+/// through the cards quickly does not load all of them, nor several at once), and closing never waits: a large
+/// image on the server (an HDRI of 400 MB) may take long, and the window would hang until it came.
+struct Loader {
+    wanted: Arc<(Mutex<Wanted>, Condvar)>,
+    results: Receiver<(usize, Option<RgbaImage>)>,
+}
+
+impl Loader {
+    fn new(wake: Wake, load: fn(&std::path::Path) -> Option<RgbaImage>) -> Self {
+        let wanted = Arc::new((Mutex::new(Wanted { next: None, open: true }), Condvar::new()));
+        let (send, results) = channel();
+        let shared = wanted.clone();
+        std::thread::spawn(move || {
+            loop {
+                let job = {
+                    let (lock, ready) = &*shared;
+                    let Ok(mut w) = lock.lock() else { return };
+                    while w.open && w.next.is_none() {
+                        w = match ready.wait(w) {
+                            Ok(w) => w,
+                            Err(_) => return,
+                        };
+                    }
+                    if !w.open {
+                        return;
+                    }
+                    w.next.take()
+                };
+                if let Some((at, src)) = job {
+                    let image = load(&src);
+                    if send.send((at, image)).is_err() {
+                        return; // closed meanwhile
+                    }
+                    wake();
+                }
+            }
+        });
+        Self { wanted, results }
+    }
+
+    fn ask(&self, at: usize, src: PathBuf) {
+        let (lock, ready) = &*self.wanted;
+        if let Ok(mut w) = lock.lock() {
+            w.next = Some((at, src));
+            ready.notify_one();
+        }
+    }
+
+    /// What has come since the last call, for card `at`: `Some(image or None)` when it came.
+    fn take(&self, at: usize) -> Option<Option<RgbaImage>> {
+        self.results.try_iter().filter(|(i, _)| *i == at).last().map(|(_, image)| image)
+    }
+}
+
+impl Drop for Loader {
+    /// The thread ends after the image it is loading, without being waited for.
+    fn drop(&mut self) {
+        let (lock, ready) = &*self.wanted;
+        if let Ok(mut w) = lock.lock() {
+            (w.open, w.next) = (false, None);
+            ready.notify_all();
+        }
+    }
+}
+
+fn load_large(src: &std::path::Path) -> Option<RgbaImage> {
+    thumbs::load_large(src, LARGE)
+}
+
 pub struct QuickLook {
     items: Vec<Look>,
     at: usize,
-    task: Option<Task<Option<RgbaImage>>>,
+    loader: Loader,
     texture: Option<TextureHandle>,
     failed: bool,
     lang: Language,
-    wake: Wake,
 }
 
 impl QuickLook {
     pub fn new(items: Vec<Look>, at: usize, lang: Language, wake: Wake) -> Self {
-        let mut look = Self { items, at, task: None, texture: None, failed: false, lang, wake };
+        let mut look = Self { items, at, loader: Loader::new(wake, load_large), texture: None, failed: false, lang };
         look.load();
         look
     }
 
     fn load(&mut self) {
-        (self.task, self.texture, self.failed) = (None, None, false);
+        (self.texture, self.failed) = (None, false);
         match self.items.get(self.at).and_then(|(_, src)| src.clone()) {
-            Some(src) => self.task = Some(Task::start(self.wake.clone(), move |link| link.send(thumbs::load_large(&src, LARGE)))),
+            Some(src) => self.loader.ask(self.at, src),
             None => self.failed = true,
         }
     }
@@ -55,8 +132,7 @@ impl QuickLook {
 
     /// Draws it over the whole window; `false` when it is closed.
     pub fn show(&mut self, ctx: &egui::Context) -> bool {
-        if let Some(image) = self.task.as_ref().and_then(|t| t.poll().pop()) {
-            self.task = None;
+        if let Some(image) = self.loader.take(self.at) {
             self.failed = image.is_none();
             self.texture = image.map(|img| {
                 let size = [img.width() as usize, img.height() as usize];
@@ -104,5 +180,60 @@ impl QuickLook {
         let note = format!("{} / {}  ·  {}", self.at + 1, self.items.len(), Text::LookKeys.get(self.lang));
         painter.text(at + Vec2::new(0.0, 24.0), egui::Align2::CENTER_CENTER, note, egui::FontId::proportional(12.0), dim);
         response.clicked()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    static LOADS: AtomicUsize = AtomicUsize::new(0);
+
+    /// An image as wide as the number its name is, after a while (as from the server).
+    fn slow(src: &std::path::Path) -> Option<RgbaImage> {
+        LOADS.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+        let width = src.to_str()?.parse().ok()?;
+        Some(RgbaImage::new(width, 1))
+    }
+
+    fn very_slow(_src: &std::path::Path) -> Option<RgbaImage> {
+        std::thread::sleep(Duration::from_secs(3));
+        None
+    }
+
+    fn quiet() -> Wake {
+        Arc::new(|| {})
+    }
+
+    #[test]
+    fn closing_does_not_wait_for_the_image() {
+        let loader = Loader::new(quiet(), very_slow);
+        loader.ask(0, PathBuf::from("huge.hdr"));
+        std::thread::sleep(Duration::from_millis(50));
+        let t0 = Instant::now();
+        drop(loader);
+        assert!(t0.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn the_last_card_asked_is_the_one_loaded() {
+        let loader = Loader::new(quiet(), slow);
+        loader.ask(0, PathBuf::from("1"));
+        std::thread::sleep(Duration::from_millis(50)); // the first one is loading
+        loader.ask(1, PathBuf::from("2"));
+        loader.ask(2, PathBuf::from("3"));
+        let t0 = Instant::now();
+        let image = loop {
+            if let Some(image) = loader.take(2) {
+                break image;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(5), "the image did not come");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(image.map(|i| i.width()), Some(3));
+        assert_eq!(LOADS.load(Ordering::SeqCst), 2, "the card passed over is not loaded");
     }
 }

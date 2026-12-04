@@ -14,6 +14,7 @@
   garbage collection", and every macro failing after it). Other plug-ins do run Python on threads of their own,
   so the automatic collector is moved to this thread too (gcguard.py). While 3ds Max is busy it does not answer:
   the app keeps it in its list while its process is alive.
+- The same error came, in long sessions, from merges inside pymxs.undo (see ops._undo): never put one there.
 """
 
 import gc
