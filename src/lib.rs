@@ -32,6 +32,7 @@ pub mod task;
 pub mod texts;
 pub mod thumbs;
 pub mod ui_catalog;
+pub mod ui_leftovers;
 pub mod ui_missing;
 pub mod ui_settings;
 pub mod ui_setup;

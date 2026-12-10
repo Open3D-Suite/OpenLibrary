@@ -28,6 +28,7 @@ use crate::task::Task;
 use crate::texts::{Text, fill};
 use crate::thumbs::ThumbLoader;
 use crate::ui_catalog::CatalogWindow;
+use crate::ui_leftovers::LeftoversWindow;
 use crate::ui_missing::MissingWindow;
 use crate::ui_settings::{Page, SettingsWindow};
 use crate::ui_surfaces::{SurfacePanel, Tools};
@@ -165,6 +166,7 @@ pub struct OpenLibraryApp {
     catalog: Option<CatalogWindow>,
     live: Option<live::Live>,
     relink_ask: Option<Vec<(PathBuf, Arc<Asset>)>>,
+    leftovers: Option<LeftoversWindow>,
     look: Option<QuickLook>,
     settings_window: Option<SettingsWindow>,
     setup: Option<crate::ui_setup::SetupWindow>,
@@ -247,6 +249,7 @@ impl OpenLibraryApp {
             catalog: None,
             live: None,
             relink_ask: None,
+            leftovers: None,
             look: None,
             settings_window: None,
             setup: None,
@@ -715,6 +718,7 @@ impl OpenLibraryApp {
             || self.merge_ask.is_some()
             || self.preview_ask.is_some()
             || self.relink_ask.is_some()
+            || self.leftovers.is_some()
     }
 
     fn quick_look(&mut self) {

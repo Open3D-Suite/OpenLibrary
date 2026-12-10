@@ -2,6 +2,16 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
+## In development
+
+- **After relinking, remove at once what you do not want.** When *Relink › Inside the .max…* ends and something is
+  still lost, a window tells what it is, by type (`.cube`, `.hdr`, checker, `.jpg`...), with how many of each and
+  their names. Tick the types you do not want and they are removed from all those `.max` in one go, by a 3ds Max in
+  the background; `.cube`, `.hdr` and checkers come ticked. *See the list* goes through them one by one. The
+  Python version had this question, and the new one had lost it.
+- **Stopping a job that writes in your `.max` files leaves none half done.** Cancelled, or closing OpenLibrary, it
+  ends the file it is at and stops there.
+
 ## 0.1.7 — 2026-12-04
 
 - **The "garbage collection" error after a long session: found and fixed.** Each model put into the scene left

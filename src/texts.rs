@@ -169,6 +169,26 @@ texts! {
         "Archivos .max que se reescriben: {files}. Rutas re-enlazadas: {linked}. Referencias quitadas: {removed}, que no se pueden recuperar desde aquí: esos mapas se quedan sin imagen. ¿Seguir?";
     MissingAskClose => "There are changes not saved in the .max. Close without saving them?",
         "Hay cambios sin guardar en el .max. ¿Cerrar sin guardarlos?";
+    LeftTitle => "Still lost",
+        "Siguen perdidas";
+    LeftHead => "Tick what you do not want, and it is removed at once from every .max:",
+        "Marca lo que no quieras y se quita de golpe de todos los .max:";
+    LeftCheckers => "checker",
+        "checker";
+    LeftNote => "The .max stop asking for them. It cannot be undone from here, and a map you remove is left without its image.",
+        "Los .max dejan de pedirlas. No se puede deshacer desde aquí, y el mapa que quites se queda sin imagen.";
+    LeftRemove => "Remove {count}",
+        "Quitar {count}";
+    LeftList => "See the list…",
+        "Ver la lista…";
+    LeftListTip => "One by one, to relink or remove each",
+        "Una a una, para re-enlazar o quitar cada una";
+    LeftLeave => "Leave them",
+        "Dejarlas";
+    LeftLooking => "Looking at what is still lost…",
+        "Mirando qué sigue perdido…";
+    LeftRemoved => "Removed: {count} paths, from {files} .max files.",
+        "Quitadas: {count} rutas, de {files} archivos .max.";
     EngineUnknown => "  ·  renderer not known",
         "  ·  motor sin identificar";
     ReasonOpen => "3ds Max could not open it.",

@@ -6,7 +6,10 @@ use super::OpenLibraryApp;
 use crate::library::Asset;
 use crate::max_session::MaxReply;
 use crate::maxlink::{self, MaxError, MaxInfo};
+use crate::missing::{self, External, State};
+use crate::task::Task;
 use crate::texts::{Text, fill};
+use crate::ui_leftovers::LeftoversWindow;
 use eframe::egui;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -24,6 +27,12 @@ pub(super) enum Live {
         reply: MaxReply,
     },
     Files(Relink),
+    /// What the relinked `.max` still lack, being looked at; and how the relinking went.
+    Lacking {
+        task: Task<Vec<(PathBuf, External)>>,
+        fixed: u64,
+        failed: usize,
+    },
     /// A `.max` being opened in the place of the scene.
     Open {
         name: String,
@@ -38,8 +47,11 @@ pub(super) struct Relink {
     total: usize,
     reply: Option<MaxReply>,
     fixed: u64,
-    missing: u64,
     failed: usize,
+    /// The one being done.
+    file: PathBuf,
+    /// Those with something still lost.
+    lost: Vec<PathBuf>,
 }
 
 fn pair(result: &Value) -> (u64, u64) {
@@ -131,7 +143,8 @@ impl OpenLibraryApp {
         let files = self.relink_ask.take().unwrap_or_default();
         if yes && let Some(info) = self.free_max() {
             let queue: VecDeque<_> = files.into_iter().map(|(file, asset)| (file, self.relink_dirs(&asset))).collect();
-            self.live = Some(Live::Files(Relink { info, total: queue.len(), queue, reply: None, fixed: 0, missing: 0, failed: 0 }));
+            let (total, file, lost) = (queue.len(), PathBuf::new(), Vec::new());
+            self.live = Some(Live::Files(Relink { info, total, queue, reply: None, fixed: 0, failed: 0, file, lost }));
         }
     }
 
@@ -165,6 +178,10 @@ impl OpenLibraryApp {
                 Err(TryRecvError::Disconnected) => {}
             },
             Some(Live::Files(relink)) => self.poll_relink(relink),
+            Some(Live::Lacking { task, fixed, failed }) => match task.poll().pop() {
+                None => self.live = Some(Live::Lacking { task, fixed, failed }),
+                Some(lacking) => self.relinked(fixed, failed, &lacking),
+            },
         }
     }
 
@@ -178,7 +195,9 @@ impl OpenLibraryApp {
                 Ok(Ok(result)) => {
                     let (fixed, missing) = pair(&result);
                     relink.fixed += fixed;
-                    relink.missing += missing;
+                    if missing > 0 {
+                        relink.lost.push(std::mem::take(&mut relink.file));
+                    }
                 }
                 Ok(Err(MaxError::NotThere)) => {
                     relink.failed += 1 + relink.queue.len(); // it closed: the rest cannot be done
@@ -191,6 +210,7 @@ impl OpenLibraryApp {
             self.forget_detail(std::slice::from_ref(&file)); // looked at again
             let args = json!({"max_path": file.display().to_string(), "search_dirs": texts(&dirs)});
             relink.reply = self.max.request(&relink.info, "relink_file", args, self.wake.clone());
+            relink.file = file;
             let done = relink.total - relink.queue.len();
             self.notice = Some(fill(self.t(Text::BatchProgress), &[("done", &done), ("count", &relink.total)]));
             if relink.reply.is_some() {
@@ -198,11 +218,21 @@ impl OpenLibraryApp {
             }
             return;
         }
-        let mut text = fill(self.t(Text::Relinked), &[("fixed", &relink.fixed), ("missing", &relink.missing)]);
-        if relink.failed > 0 {
-            text = format!("{text} {}", fill(self.t(Text::RelinkFailed), &[("count", &relink.failed)]));
+        let (files, roots) = (relink.lost, self.all_roots());
+        let task = Task::start(self.wake.clone(), move |link| link.send(missing::lacking(&files, &roots, &|| link.cancelled())));
+        self.notice = Some(self.t(Text::LeftLooking).to_string());
+        self.live = Some(Live::Lacking { task, fixed: relink.fixed, failed: relink.failed });
+    }
+
+    /// Tells how relinking `.max` files went, and asks what to do with what they still lack.
+    fn relinked(&mut self, fixed: u64, failed: usize, lacking: &[(PathBuf, External)]) {
+        let missing = lacking.iter().filter(|(_, e)| e.state == State::Missing).count();
+        let mut text = fill(self.t(Text::Relinked), &[("fixed", &fixed), ("missing", &missing)]);
+        if failed > 0 {
+            text = format!("{text} {}", fill(self.t(Text::RelinkFailed), &[("count", &failed)]));
         }
-        self.notice = Some(text);
+        self.notice = Some(text.clone());
+        self.leftovers = LeftoversWindow::new(text, lacking, self.lang);
     }
 
     fn tell(&mut self, error: &MaxError) {

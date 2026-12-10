@@ -97,13 +97,10 @@ impl MissingWindow {
     fn read(&mut self) {
         let (files, roots) = (self.files.clone(), self.roots.clone());
         self.task = Some(Task::start(self.wake.clone(), move |link| {
-            let mut rows = Vec::new();
-            for file in files {
-                for e in missing::externals(&file, &roots).into_iter().filter(|e| e.state != State::Found) {
-                    rows.push(Row { file: file.clone(), kind: e.kind, stored: e.stored, state: e.state, change: None, selected: false });
-                }
-            }
-            link.send(Event::Rows(rows));
+            let row =
+                |(file, e): (PathBuf, missing::External)| Row { file, kind: e.kind, stored: e.stored, state: e.state, change: None, selected: false };
+            let lacking = missing::lacking(&files, &roots, &|| link.cancelled());
+            link.send(Event::Rows(lacking.into_iter().map(row).collect()));
         }));
     }
 

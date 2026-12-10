@@ -49,7 +49,8 @@ Update it in the same commit as a change that makes it old.
 - `src/kit.rs`: the look (colours of both modes, fonts of Windows, icons) and the widgets: `button`, `chip`, `tab`...
 - `src/app/work.rs`: the window's batches (previews, model data) and what opens the two windows below.
 - `src/app/live.rs`: what is asked of an open 3ds Max: the preview of its selection, lost paths of the scene or of
-  `.max` files.
+  `.max` files (after which `missing::lacking` looks at what they still lack and `src/ui_leftovers.rs` asks which
+  types to remove from all of them: `Kind::Paths` of `work.rs`).
 - `src/ui_setup.rs`: the welcome of the first time (`olib_welcome_done`): workspace, bridge with its button, shortcuts.
   `src/shortcuts.rs`: the shortcuts, made by Windows' PowerShell with the paths in environment variables.
 - `src/ui_settings.rs`: the settings window (a draft until it is accepted, but the bridge). `src/quicklook.rs`: the
@@ -96,10 +97,12 @@ Update it in the same commit as a change that makes it old.
 - `src/maxbatch.rs`: jobs of a 3ds Max in the background (`3dsmaxbatch.exe`): `Job` is a function of
   `bridge/olib_batch.ms` and a line per file; `run` reads its log, gives up a file that stalls and goes on with the
   rest. It sets `OPENLIBRARY_BATCH`, with which an installed bridge does not start. `olib_batch.ms` travels in the
-  exe and is never installed in 3ds Max.
+  exe and is never installed in 3ds Max. A job that writes the person's `.max` (`GENTLE`, `olib_batchPaths`) is not
+  killed when it is cancelled: a `stop` file beside the log makes it end after the file it is at.
 - `src/modelstats.rs`: faces, vertices, displacement and animation of a model, kept in `model_stats.json`.
 - `src/missing.rs`: the external files a `.max` does not find (`externals`), and the job that changes or removes
-  their paths without opening it. `CheckCache` keeps what was found in `external_files.json`.
+  their paths without opening it. `leftovers` puts what is missing in several by type, those of `is_disposable`
+  (`.cube`, `.hdr`, checker) first. `CheckCache` keeps what was found in `external_files.json`.
 - `src/archives.rs`: opens a download with the 7-Zip, NanaZip or UnRAR installed, or the `tar` of Windows; its parts
   (`volumes`). `src/surfaces.rs` also lists the HDRIs of an `hdri` tab (`build_hdris`: one card per name, `.hdr` before `.exr`, the picture of the same name as preview) and `src/hdrthumb.rs` makes a picture of a `.hdr` row by row (they may be 14000 pixels wide); `set_environment` (protocol 4) puts one as the environment. `src/catalog.rs`: the proposed share (`guess`: the `.max`, the maps of `MAP_EXTS`, nothing else), the names and the copy (`Plan`).
 - `src/surfaces.rs`: materials and textures: `parse_name` (channel, resolution), `real_size`, `build_materials`,

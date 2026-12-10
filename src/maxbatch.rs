@@ -23,6 +23,12 @@ const SAFE: [&str; 2] = ["-safescene", "on"];
 const STARTUP: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(500);
 
+/// What writes again the person's own files: cancelled, it ends after the one being written, for no file is left
+/// half done.
+const GENTLE: &str = "olib_batchPaths";
+/// The file that asks for that, beside the log.
+const STOP: &str = "stop";
+
 /// The word for a job's failure when 3ds Max closed, or was closed, on that file.
 pub const STUCK: &str = "stuck";
 
@@ -209,6 +215,7 @@ fn run_with(
         let mut seen = 0;
         let mut deadline = Instant::now() + STARTUP + job.stall;
         let mut stalled = false;
+        let mut asked = false;
         loop {
             let ended = process.ended(); // asked before the log is read, so that its last lines count
             let outcomes = read_log(&log);
@@ -219,7 +226,11 @@ fn run_with(
                     seen += 1;
                 }
             }
-            if ended || cancelled() {
+            let stop = cancelled();
+            if stop && job.function == GENTLE && !asked {
+                asked = fs::write(dir.join(STOP), b"").is_ok();
+            }
+            if ended || (stop && !asked) {
                 break;
             }
             if Instant::now() > deadline {
@@ -329,6 +340,29 @@ mod tests {
     }
 
     #[test]
+    fn a_job_that_writes_the_persons_files_ends_the_one_it_is_at() {
+        struct Writes(PathBuf);
+        impl Process for Writes {
+            /// It ends when it is asked to, with one file done.
+            fn ended(&mut self) -> bool {
+                let asked = self.0.join(STOP).exists();
+                if asked {
+                    fs::write(self.0.join("log.txt"), "ok\t1\t2\n").unwrap();
+                }
+                asked
+            }
+            fn kill(&mut self) {}
+        }
+        let dir = folder("gentle");
+        let mut job = job(3);
+        job.function = GENTLE;
+        let mut outcomes = Vec::new();
+        let launch = &mut |script: &Path| Ok(Box::new(Writes(script.parent().unwrap().to_path_buf())) as Box<dyn Process>);
+        let result = run_with(&dir, &job, &|| dir.join("jobs.txt").exists(), &mut |n, o| outcomes.push((n, o)), launch, Duration::from_millis(1));
+        assert_eq!((outcomes, result), (vec![(0, Ok(vec!["2".to_string()]))], Ok(())));
+    }
+
+    #[test]
     fn a_line_still_being_written_waits() {
         let dir = folder("partial");
         let log = dir.join("log.txt");
@@ -354,6 +388,7 @@ mod tests {
         for name in ["olib_batchPreviews", "olib_batchStats", "olib_batchPaths", "olib_batchPrepare"] {
             assert!(text.contains(&format!("fn {name} ")), "{name}");
         }
+        assert!(text.contains(&format!("(getFilenamePath logFile) + \"{STOP}\"")), "it stops when it is asked to");
         assert!(BATCH.starts_with(&[0xEF, 0xBB, 0xBF]), "3ds Max reads it as UTF-8 by its BOM");
         assert!(text.contains("if not (SceneScriptSecurityManager.IsSafeSceneScriptExecutionEnabled #Current) do"), "it works only in safe mode");
         let startup = String::from_utf8_lossy(crate::bridge_install::STARTUP).into_owned();

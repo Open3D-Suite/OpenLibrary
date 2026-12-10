@@ -41,6 +41,10 @@ fn olib_jobLog logFile ok n text =
     )
 )
 
+-- Whether the app asks to end after the file being done (a file called "stop" beside the log): a .max being
+-- written is not left half done.
+fn olib_stopAsked logFile = doesFileExist ((getFilenamePath logFile) + "stop")
+
 -- A message on one line and without tabs, for the log.
 fn olib_oneLine text = substituteString (substituteString (substituteString (text as string) "\r" " ") "\n" " ") "\t" " "
 
@@ -144,7 +148,7 @@ fn olib_batchPreviews jobsFile logFile size margin elev azim =
 fn olib_batchPaths jobsFile logFile =
 (
     local n = 0
-    for j in (olib_jobLines jobsFile) do
+    for j in (olib_jobLines jobsFile) while not (olib_stopAsked logFile) do
     (
         n += 1
         local changed = 0

@@ -88,15 +88,33 @@ fn may_look(path: &str, hosts: &HashSet<String>) -> bool {
     host(path).is_none_or(|h| hosts.contains(&h))
 }
 
+/// The files under the folders looked at: the models of a folder share it.
+type Folders = HashMap<PathBuf, HashMap<String, PathBuf>>;
+
 /// The external files of a `.max`, one per stored path; `roots` are the folders of the person's libraries.
 pub fn externals(max: &Path, roots: &[PathBuf]) -> Vec<External> {
     let base = max.parent().unwrap_or(Path::new(""));
-    externals_from(base, maxfile::read_assets(max), &known_hosts(max, roots))
+    externals_from(base, maxfile::read_assets(max), &known_hosts(max, roots), &mut Folders::new())
 }
 
-fn externals_from(base: &Path, assets: Vec<maxfile::Asset>, hosts: &HashSet<String>) -> Vec<External> {
+/// The external files that several `.max` do not find, each file read once: (the `.max`, what it lacks).
+pub fn lacking(files: &[PathBuf], roots: &[PathBuf], cancelled: &dyn Fn() -> bool) -> Vec<(PathBuf, External)> {
+    let hosts = known_hosts(Path::new(""), &[roots, files].concat());
+    let mut folders = Folders::new();
+    let mut out = Vec::new();
+    for file in files {
+        if cancelled() {
+            break;
+        }
+        let base = file.parent().unwrap_or(Path::new(""));
+        let list = externals_from(base, maxfile::read_assets(file), &hosts, &mut folders);
+        out.extend(list.into_iter().filter(|e| e.state != State::Found).map(|e| (file.clone(), e)));
+    }
+    out
+}
+
+fn externals_from(base: &Path, assets: Vec<maxfile::Asset>, hosts: &HashSet<String>, folders: &mut Folders) -> Vec<External> {
     let mut seen = HashSet::new();
-    let mut nearby: Option<HashMap<String, PathBuf>> = None;
     let mut out = Vec::new();
     for asset in assets {
         if Path::new(&asset.stored).extension().is_none() || !seen.insert(asset.stored.to_lowercase()) {
@@ -108,7 +126,7 @@ fn externals_from(base: &Path, assets: Vec<maxfile::Asset>, hosts: &HashSet<Stri
             || (!asset.resolved.is_empty() && there(Path::new(&asset.resolved)));
         let state = if found {
             State::Found
-        } else if nearby.get_or_insert_with(|| files_under(base)).contains_key(&base_name(&asset.stored).to_lowercase()) {
+        } else if folders.entry(base.to_path_buf()).or_insert_with(|| files_under(base)).contains_key(&base_name(&asset.stored).to_lowercase()) {
             State::Nearby
         } else {
             State::Missing
@@ -234,6 +252,34 @@ pub fn is_disposable(kind: &str, stored: &str) -> bool {
     name.contains("checker") && (image || kind.trim_start_matches('#').eq_ignore_ascii_case("bitmap"))
 }
 
+/// The missing files of one type, to remove at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leftover {
+    /// The extension, with its dot; `None` for the "checker" images.
+    pub extension: Option<String>,
+    /// Almost never needed (see [`is_disposable`]).
+    pub disposable: bool,
+    /// The `.max`, and the path it stores.
+    pub lost: Vec<(PathBuf, String)>,
+}
+
+/// What is missing, by type: first what is almost never needed, then what there is most of.
+pub fn leftovers(lacking: &[(PathBuf, External)]) -> Vec<Leftover> {
+    let mut out: Vec<Leftover> = Vec::new();
+    for (file, e) in lacking.iter().filter(|(_, e)| e.state == State::Missing) {
+        let ext = extension(base_name(&e.stored));
+        let disposable = is_disposable(&e.kind, &e.stored);
+        let extension = (!disposable || ext == "cube" || ext == "hdr").then(|| format!(".{ext}"));
+        let lost = (file.clone(), e.stored.clone());
+        match out.iter_mut().find(|l| l.extension == extension) {
+            Some(leftover) => leftover.lost.push(lost),
+            None => out.push(Leftover { extension, disposable, lost: vec![lost] }),
+        }
+    }
+    out.sort_by_key(|l| (!l.disposable, std::cmp::Reverse(l.lost.len())));
+    out
+}
+
 /// Looks for files by name in a folder and its subfolders: lower-case name, and where the first one is.
 pub fn find_by_name(folder: &Path, names: &HashSet<String>, cancelled: &dyn Fn() -> bool) -> HashMap<String, PathBuf> {
     let mut found = HashMap::new();
@@ -319,7 +365,7 @@ mod tests {
         std::fs::write(dir.join("here.jpg"), b"x").unwrap();
         std::fs::write(dir.join("maps").join("Oak.JPG"), b"x").unwrap();
         let list = ["here.jpg", r"Q:\old\oak.jpg", r"Q:\old\OAK.jpg", r"Q:\old\gone.png", "noextension"];
-        let out = externals_from(&dir, list.into_iter().map(asset).collect(), &HashSet::new());
+        let out = externals_from(&dir, list.into_iter().map(asset).collect(), &HashSet::new(), &mut Folders::new());
         let states: Vec<_> = out.iter().map(|e| (base_name(&e.stored), e.state)).collect();
         assert_eq!(states, [("here.jpg", State::Found), ("oak.jpg", State::Nearby), ("gone.png", State::Missing)]);
         assert_eq!(nearby(&dir.join("a.max"), r"Q:\old\oak.jpg"), Some(dir.join("maps").join("Oak.JPG")));
@@ -359,6 +405,23 @@ mod tests {
         assert!(is_disposable("Photometric", r"C:\x\Film.CUBE") && is_disposable("Bitmap", "sky.hdr"));
         assert!(is_disposable("Bitmap", "UV_Checker.png") && is_disposable("#bitmap", "checker.xyz"));
         assert!(!is_disposable("Bitmap", "oak.png") && !is_disposable("XRef", "checker.max"));
+    }
+
+    #[test]
+    fn what_is_missing_goes_by_type_with_the_disposable_first() {
+        let max = |n: &str| PathBuf::from(format!(r"S:\{n}.max"));
+        let lack = |n: &str, stored: &str, state| (max(n), External { kind: "Bitmap".into(), stored: stored.into(), state });
+        let list = [
+            lack("a", r"Q:\oak.JPG", State::Missing),
+            lack("b", r"Q:\pine.jpg", State::Missing),
+            lack("a", r"Q:\Film.cube", State::Missing),
+            lack("a", "UV_Checker.jpg", State::Missing),
+            lack("a", "near.cube", State::Nearby),
+            lack("b", r"Q:\Film.CUBE", State::Missing),
+        ];
+        let out: Vec<_> = leftovers(&list).into_iter().map(|l| (l.extension, l.disposable, l.lost.len())).collect();
+        assert_eq!(out, [(Some(".cube".into()), true, 2), (None, true, 1), (Some(".jpg".into()), false, 2)]);
+        assert_eq!(leftovers(&list)[0].lost, [(max("a"), r"Q:\Film.cube".into()), (max("b"), r"Q:\Film.CUBE".into())]);
     }
 
     #[test]
