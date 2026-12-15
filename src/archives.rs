@@ -14,6 +14,8 @@ use std::time::Duration;
 pub const EXTENSIONS: [&str; 11] = ["zip", "rar", "7z", "001", "r00", "z01", "tar", "gz", "tgz", "bz2", "xz"];
 /// What a download may take once extracted: more is no model, and would fill the disk.
 const MAX_BYTES: u64 = 60 << 30;
+/// More archives than this inside a folder are a collection of downloads, not one.
+const MAX_INSIDE: usize = 30;
 /// 7-Zip asks on the keyboard when it is given no password.
 const NO_PASSWORD: &str = "-no-password-";
 
@@ -251,6 +253,69 @@ fn larger_than(folder: &Path, limit: u64) -> bool {
     total > limit
 }
 
+/// The archives under a folder, each once (by its first part), without those that lack a part.
+fn archives_in(folder: &Path) -> Vec<Volumes> {
+    let mut out: Vec<Volumes> = Vec::new();
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => pending.push(entry.path()),
+                Ok(kind) if kind.is_file() => names.push(entry.file_name().to_string_lossy().into_owned()),
+                _ => {}
+            }
+        }
+        names.sort();
+        for name in &names {
+            let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+            let found = volumes(&dir.join(name), &names);
+            if EXTENSIONS.contains(&ext.as_str()) && found.missing.is_empty() && out.iter().all(|v| v.first != found.first) {
+                out.push(found);
+            }
+        }
+    }
+    out
+}
+
+/// Extracts the archives that are inside a folder: packs bring one per renderer, another for the maps... Each goes
+/// to a folder with its name, under `into`; when that is the folder itself, a copy of the app's, the archives go. One
+/// that cannot be opened is left as it is, but for a password. `levels` is how deep they are looked for in one another.
+pub fn extract_inside(folder: &Path, into: &Path, password: Option<&str>, levels: usize, cancelled: &dyn Fn() -> bool) -> Result<(), ArchiveError> {
+    let found = archives_in(folder);
+    if found.is_empty() || found.len() > MAX_INSIDE || levels == 0 {
+        return Ok(());
+    }
+    for volumes in found {
+        let rel = volumes.first.parent().and_then(|p| p.strip_prefix(folder).ok()).unwrap_or(Path::new(""));
+        let (base, name) = (into.join(rel), display_name(&volumes.first));
+        let mut dest = base.join(&name);
+        let mut n = 2;
+        while dest.exists() {
+            dest = base.join(format!("{name} ({n})"));
+            n += 1;
+        }
+        match extract(&volumes.first, &dest, password, cancelled) {
+            Ok(()) => {
+                if larger_than(into, MAX_BYTES) {
+                    return Err(ArchiveError::TooLarge);
+                }
+                if into == folder {
+                    volumes.parts.iter().for_each(|part| drop(std::fs::remove_file(part)));
+                }
+                extract_inside(&dest, &dest, password, levels - 1, cancelled)?;
+            }
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&dest);
+                if matches!(error, ArchiveError::Password { .. } | ArchiveError::Cancelled | ArchiveError::TooLarge | ArchiveError::NoTool) {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Extracts everything into `dest`, a new folder. WinRAR only opens rar: for the rest, the tar of Windows.
 pub fn extract(path: &Path, dest: &Path, password: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<(), ArchiveError> {
     let Some((mut kind, mut exe)) = find_tool() else { return Err(ArchiveError::NoTool) };
@@ -303,6 +368,22 @@ mod tests {
         let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
         let v = volumes(Path::new(name), &names);
         (v.first.display().to_string(), v.parts.len(), v.missing)
+    }
+
+    #[test]
+    fn the_archives_of_a_folder_are_told_once() {
+        let dir = std::env::temp_dir().join(format!("openlibrary-archives-inside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for name in ["maps.7z", "mesh.part1.rar", "mesh.part2.rar", "lost.7z.002", "tree.max", r"sub\more.zip"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let found: Vec<PathBuf> = archives_in(&dir).into_iter().map(|v| v.first).collect();
+        assert_eq!(found, [dir.join("maps.7z"), dir.join("mesh.part1.rar"), dir.join("sub").join("more.zip")]);
+        // what is no archive is left as it was
+        assert!(matches!(extract_inside(&dir, &dir, None, 2, &|| false), Ok(()) | Err(ArchiveError::NoTool)));
+        assert!(dir.join("maps.7z").exists() && dir.join("tree.max").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

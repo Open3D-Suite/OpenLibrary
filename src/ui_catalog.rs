@@ -10,6 +10,7 @@ use crate::library::{LibraryIndex, norm_key};
 use crate::maxbatch::{self, Outcome};
 use crate::maxfile::{self, Engine};
 use crate::open3d_settings::Language;
+use crate::pack::{self, From, PackPlan};
 use crate::platform;
 use crate::task::{Task, Wake};
 use crate::texts::{Text, fill};
@@ -17,11 +18,16 @@ use crate::thumbs::ThumbLoader;
 use eframe::egui::{self, Color32, Rect, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 const ROW: f32 = 44.0;
 /// More files than this are a whole library, not a download.
 const LIMIT: usize = 5000;
+/// How many of the models 3ds Max could not prepare are told one by one.
+const TOLD: usize = 5;
+/// The renderers a pack is left in, when it can be.
+const ENGINES: [Engine; 2] = [Engine::Corona, Engine::VRay];
 
 struct Entry {
     item: Item,
@@ -52,7 +58,18 @@ struct Saving {
     name: String,
     dest: PathBuf,
     done: usize,
+    /// The lines of its job, and those 3ds Max has done.
+    job: Option<Vec<Vec<String>>>,
+    prepared: usize,
     warnings: Vec<String>,
+}
+
+/// What would be saved as things are, worked out again only when something changes.
+#[derive(Default)]
+struct View {
+    key: u64,
+    plan: Option<PackPlan>,
+    conflicts: Vec<PathBuf>,
 }
 
 /// What the window asks of the app after a frame.
@@ -78,6 +95,16 @@ pub struct CatalogWindow {
     maps_folder: String,
     to_corona: bool,
     clean_layers: bool,
+    /// The download is a pack: each model keeps its name (`src/pack.rs`).
+    pack: bool,
+    pack_maps: String,
+    /// Which of [`ENGINES`] are wanted.
+    pack_engines: [bool; 2],
+    /// The name of the download, and the one proposed from it for the folder chosen.
+    download: String,
+    proposed: String,
+    proposed_for: Option<PathBuf>,
+    view: View,
     folders: Vec<Folder>,
     expanded: HashSet<String>,
     filter: String,
@@ -98,7 +125,12 @@ fn file_name(path: &Path) -> String {
 
 fn read_items(folder: &Path) -> Vec<(Item, Engine)> {
     let engine = |item: &Item| {
-        if item.is_max() { catalog::engine_of(&item.name, maxfile::detect_engine(&item.path)) } else { Engine::Other }
+        if !item.is_max() {
+            return Engine::Other;
+        }
+        // told by the file, by its name, or by the folder it came in
+        let folder = item.rel.rsplit('\\').next().unwrap_or_default();
+        catalog::engine_of(folder, catalog::engine_of(&item.name, maxfile::detect_engine(&item.path)))
     };
     catalog::list_files(folder, LIMIT).into_iter().map(|i| (engine(&i), i)).map(|(e, i)| (i, e)).collect()
 }
@@ -138,6 +170,13 @@ impl CatalogWindow {
             maps_folder,
             to_corona: flag("to_corona"),
             clean_layers: flag("clean_layers"),
+            pack: false,
+            pack_maps: Some(text("pack_maps")).filter(|m| !m.is_empty()).unwrap_or_else(|| pack::MAPS.to_string()),
+            pack_engines: [flag("pack_corona"), flag("pack_vray")],
+            download: String::new(),
+            proposed: String::new(),
+            proposed_for: None,
+            view: View::default(),
             folders,
             expanded,
             filter: String::new(),
@@ -157,12 +196,15 @@ impl CatalogWindow {
     }
 
     /// The choices to keep in the settings.
-    pub fn config(&self) -> [(&'static str, Value); 4] {
+    pub fn config(&self) -> [(&'static str, Value); 7] {
         [
             ("maps_folder", self.maps_folder.trim().into()),
             ("to_corona", self.to_corona.into()),
             ("clean_layers", self.clean_layers.into()),
             ("last_dir", self.last_dir.display().to_string().into()),
+            ("pack_maps", self.pack_maps.trim().into()),
+            ("pack_corona", self.pack_engines[0].into()),
+            ("pack_vray", self.pack_engines[1].into()),
         ]
     }
 
@@ -175,6 +217,7 @@ impl CatalogWindow {
         self.textures.clear();
         self.loader.clear_queue();
         self.source = None;
+        self.pack = false;
         if let Some(dir) = self.work_dir.take() {
             let _ = std::fs::remove_dir_all(dir); // a copy of the download; the download itself stays
         }
@@ -191,7 +234,19 @@ impl CatalogWindow {
         if path.is_dir() {
             let folder = path.to_path_buf();
             self.status = fill(self.t(Text::CatalogOpening), &[("name", &file_name(path))]);
-            self.task = Some(Task::start(self.wake.clone(), move |link| link.send(Event::Opened(Ok(read_items(&folder))))));
+            // a folder of the person is only read: what its archives hold goes to the app's own
+            self.opened += 1;
+            let work = self.tmp.join(format!("open{}", self.opened));
+            self.work_dir = Some(work.clone());
+            self.task = Some(Task::start(self.wake.clone(), move |link| {
+                let mut items = read_items(&folder);
+                let mut result = Ok(());
+                if !items.iter().any(|(i, _)| i.is_max()) {
+                    result = archives::extract_inside(&folder, &work, None, 2, &|| link.cancelled());
+                    items.extend(read_items(&work));
+                }
+                link.send(Event::Opened(result.map(|()| items)));
+            }));
         } else {
             self.extract(None);
         }
@@ -218,7 +273,9 @@ impl CatalogWindow {
         self.work_dir = Some(work.clone());
         self.status = fill(self.t(Text::CatalogOpening), &[("name", &file_name(&volumes.first))]);
         self.task = Some(Task::start(self.wake.clone(), move |link| {
-            let result = archives::extract(&volumes.first, &work, password.as_deref(), &|| link.cancelled());
+            let password = password.as_deref();
+            let result = archives::extract(&volumes.first, &work, password, &|| link.cancelled())
+                .and_then(|()| archives::extract_inside(&work, &work, password, 2, &|| link.cancelled()));
             link.send(Event::Opened(result.map(|()| read_items(&work))));
         }));
     }
@@ -251,11 +308,11 @@ impl CatalogWindow {
             return;
         }
         let Some(source) = self.source.clone() else { return };
-        let name = if self.work_dir.is_some() { archives::display_name(&source) } else { file_name(&source) };
-        let list: Vec<Item> = items.iter().map(|(i, _)| i.clone()).collect();
-        let buckets = catalog::guess(&list, &name);
-        self.entries = items.into_iter().zip(buckets).map(|((item, engine), bucket)| Entry { item, bucket, engine, selected: false }).collect();
-        self.name = catalog::clean_name(&name);
+        self.download = if source.is_dir() { file_name(&source) } else { archives::display_name(&source) };
+        self.entries = items.into_iter().map(|(item, engine)| Entry { item, bucket: Bucket::Skip, engine, selected: false }).collect();
+        let list: Vec<Item> = self.entries.iter().map(|e| e.item.clone()).collect();
+        self.pack = pack::is_pack(&list);
+        self.share_out();
         // the Corona version is made only when the download has none
         self.to_corona = !self.entries.iter().any(|e| e.item.is_max() && e.engine == Engine::Corona);
         let total: u64 = self.entries.iter().map(|e| e.item.size).sum();
@@ -263,6 +320,34 @@ impl CatalogWindow {
             self.t(if self.entries.iter().any(|e| e.item.is_max()) { Text::CatalogOpened } else { Text::CatalogOpenedNoMax }),
             &[("name", &file_name(&source)), ("count", &self.entries.len()), ("size", &catalog::human_size(total))],
         );
+    }
+
+    /// The proposed share and the proposed name, for a pack or for one model.
+    fn share_out(&mut self) {
+        let buckets = if self.pack {
+            pack::guess(&self.entries.iter().map(|e| (&e.item, e.engine)).collect::<Vec<_>>())
+        } else {
+            catalog::guess(&self.entries.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), &self.download)
+        };
+        for (entry, bucket) in self.entries.iter_mut().zip(buckets) {
+            (entry.bucket, entry.selected) = (bucket, false);
+        }
+        self.name = catalog::clean_name(&self.download);
+        self.proposed.clone_from(&self.name);
+        self.proposed_for = None;
+    }
+
+    /// The folder of a pack is called like its neighbours, unless the person has written another name.
+    fn propose(&mut self) {
+        if !self.pack || self.entries.is_empty() || self.name != self.proposed || self.proposed_for == self.dest {
+            return;
+        }
+        self.proposed_for.clone_from(&self.dest);
+        let Some(key) = self.dest.as_deref().map(norm_key) else { return };
+        let at = self.folders.iter().position(|f| f.key == key);
+        let neighbours: Vec<&str> = self.folders.iter().filter(|f| at.is_some() && f.parent == at).map(|f| f.name.as_str()).collect();
+        self.name = pack::folder_name(&self.download, &neighbours);
+        self.proposed.clone_from(&self.name);
     }
 
     /// Images from outside, for the preview: copied (what is in the lists may be moved) and put first.
@@ -311,13 +396,51 @@ impl CatalogWindow {
         self.entries.iter().filter(|e| e.bucket == Bucket::Max).map(|e| (e.item.path.clone(), e.engine)).collect()
     }
 
-    fn plan(&self) -> Option<Plan> {
+    /// The folder things are saved in: that of a pack is a new one, unless it has no name.
+    fn target(&self) -> Option<PathBuf> {
+        let name = catalog::clean_name(&self.name);
+        let dest = self.dest.clone()?;
+        Some(if self.pack && !name.is_empty() { dest.join(name) } else { dest })
+    }
+
+    /// Looks again at what would be saved, if something has changed: it is asked several times per frame, and asks the
+    /// disk of the library what is there already.
+    fn look(&mut self) {
+        let mut hasher = DefaultHasher::new();
+        (&self.name, &self.dest, self.pack, &self.pack_maps, self.pack_engines, &self.maps_folder).hash(&mut hasher);
+        (self.to_corona, self.clean_layers, self.saving.is_some()).hash(&mut hasher);
+        for entry in &self.entries {
+            (&entry.item.path, entry.bucket).hash(&mut hasher);
+        }
+        let key = hasher.finish();
+        if key != self.view.key {
+            let plan = self.plan();
+            let conflicts = plan.as_ref().map(|p| p.plan.conflicts()).unwrap_or_default();
+            self.view = View { key, plan, conflicts };
+        }
+    }
+
+    fn plan(&self) -> Option<PackPlan> {
         let name = catalog::clean_name(&self.name);
         let dest = self.dest.as_deref()?;
-        if name.is_empty() || self.entries.iter().all(|e| e.bucket == Bucket::Skip) {
+        if self.entries.iter().all(|e| e.bucket == Bucket::Skip) {
             return None;
         }
-        Some(Plan::new(&Request {
+        if self.pack {
+            let items: Vec<(&Item, Engine, Bucket)> = self.entries.iter().map(|e| (&e.item, e.engine, e.bucket)).collect();
+            let engines: Vec<Engine> = ENGINES.into_iter().zip(self.pack_engines).filter(|(_, on)| *on).map(|(e, _)| e).collect();
+            return Some(pack::plan(&pack::Request {
+                dest: &self.target()?,
+                items: &items,
+                maps_folder: &self.pack_maps,
+                engines: &engines,
+                clean_layers: self.clean_layers,
+            }));
+        }
+        if name.is_empty() {
+            return None;
+        }
+        let plan = Plan::new(&Request {
             dest,
             name: &name,
             maxes: &self.maxes(),
@@ -326,13 +449,14 @@ impl CatalogWindow {
             maps_folder: &self.maps_folder,
             to_corona: self.to_corona,
             clean_layers: self.clean_layers,
-        }))
+        });
+        Some(PackPlan { plan, ..PackPlan::default() })
     }
 
     /// Saves, asking first what has to be asked; `asked` is the last thing the person said yes to.
     fn save(&mut self, asked: Option<Ask>) {
-        let Some(plan) = self.plan() else { return };
-        if asked.is_none() && plan.max_dsts.is_empty() {
+        let Some(PackPlan { plan, .. }) = self.plan() else { return };
+        if asked.is_none() && plan.max_dsts.is_empty() && plan.made.is_empty() {
             self.ask = Some(Ask::NoMax);
             return;
         }
@@ -340,13 +464,13 @@ impl CatalogWindow {
             self.ask = Some(Ask::Overwrite);
             return;
         }
-        let Some(dest) = self.dest.clone() else { return };
-        let name = catalog::clean_name(&self.name);
+        let Some(dest) = self.target() else { return };
+        let name = Some(catalog::clean_name(&self.name)).filter(|n| !n.is_empty()).unwrap_or_else(|| file_name(&dest));
         self.status = fill(self.t(Text::CatalogSaving), &[("name", &name)]);
-        self.saving = Some(Saving { plan: plan.clone(), name, dest, done: 0, warnings: Vec::new() });
-        let moving = self.work_dir.is_some();
+        self.saving = Some(Saving { plan: plan.clone(), name, dest, done: 0, job: None, prepared: 0, warnings: Vec::new() });
+        let own = self.work_dir.clone();
         self.task = Some(Task::start(self.wake.clone(), move |link| {
-            let result = plan.apply(moving, &|| link.cancelled(), &mut |n| link.send(Event::Copied(n)));
+            let result = plan.apply(own.as_deref(), &|| link.cancelled(), &mut |n| link.send(Event::Copied(n)));
             link.send(Event::Saved(result.map_err(|(path, error)| format!("{}: {error}", path.display()))));
         }));
     }
@@ -366,7 +490,8 @@ impl CatalogWindow {
             self.finish(Text::CatalogCancelled);
             return;
         }
-        if saving.plan.maps_dir.is_some() {
+        // those of a pack are in its folder, called like many others: they are not hidden
+        if !self.pack && saving.plan.maps_dir.is_some() {
             answer.hide = saving.plan.maps_dir.as_deref().and_then(Path::parent).map(file_name);
         }
         let Some(job) = saving.plan.job() else {
@@ -381,6 +506,7 @@ impl CatalogWindow {
             self.finish(Text::CatalogSaved);
             return;
         };
+        saving.job = Some(job.lines.clone());
         self.status = self.t(Text::CatalogPreparing).to_string();
         let dir = self.tmp.join("prepare");
         self.task = Some(Task::start(self.wake.clone(), move |link| {
@@ -393,8 +519,12 @@ impl CatalogWindow {
         let Some(saving) = self.saving.take() else { return };
         let values: [(&str, &dyn std::fmt::Display); 3] = [("name", &saving.name), ("folder", &saving.dest.display()), ("count", &saving.done)];
         self.status = fill(self.t(text), &values);
-        for warning in &saving.warnings {
+        for warning in saving.warnings.iter().take(TOLD) {
             self.status = format!("{}\n{warning}", self.status);
+        }
+        if saving.warnings.len() > TOLD {
+            let more = fill(self.t(Text::CatalogMore), &[("count", &(saving.warnings.len() - TOLD))]);
+            self.status = format!("{}\n{more}", self.status);
         }
         self.clear();
         self.name.clear();
@@ -407,6 +537,8 @@ impl CatalogWindow {
             "save" => self.t(Text::ReasonSave).to_string(),
             "converter" => self.t(Text::ReasonConverter).to_string(),
             "vray" => self.t(Text::ReasonVray).to_string(),
+            "engine" => self.t(Text::ReasonEngine).to_string(),
+            "library" => self.t(Text::ReasonLibrary).to_string(),
             maxbatch::STUCK => self.t(Text::ReasonStuck).to_string(),
             other => other.to_string(),
         }
@@ -432,10 +564,17 @@ impl CatalogWindow {
                 }
                 Event::Prepared(n, outcome) => {
                     let reason = outcome.err().map(|code| self.reason(&code));
-                    if let (Some(saving), Some(reason)) = (&mut self.saving, reason) {
-                        let job = saving.plan.job();
-                        let file = job.as_ref().and_then(|j| j.lines.get(n)?.first()).map(|f| file_name(Path::new(f))).unwrap_or_default();
-                        saving.warnings.push(format!("{file}: {reason}"));
+                    if let Some(saving) = &mut self.saving {
+                        saving.prepared = n + 1;
+                        let lines = saving.job.as_deref().unwrap_or_default();
+                        if let Some(reason) = reason {
+                            let file = lines.get(n).and_then(|l| l.first()).map(|f| file_name(Path::new(f))).unwrap_or_default();
+                            saving.warnings.push(format!("{file}: {reason}"));
+                        }
+                        if self.pack {
+                            let values: [(&str, &dyn std::fmt::Display); 2] = [("done", &saving.prepared), ("count", &lines.len())];
+                            self.status = fill(Text::CatalogPreparingPack.get(self.lang), &values);
+                        }
                     }
                 }
                 Event::PrepareEnded(result) => {
@@ -698,8 +837,18 @@ impl CatalogWindow {
     fn options(&mut self, ui: &mut egui::Ui, answer: &mut Answer) {
         let frame = egui::Frame::NONE.inner_margin(egui::Margin { top: 8, ..egui::Margin::ZERO });
         egui::Panel::bottom("catalog-below").frame(frame).resizable(false).show(ui, |ui| self.below(ui, answer));
-        kit::caption(ui, self.t(Text::CatalogName));
-        ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY));
+        if self.entries.iter().filter(|e| e.item.is_max()).count() > 1 {
+            let mut pack = self.pack;
+            let tick = ui.add_enabled(!self.busy(), egui::Checkbox::new(&mut pack, self.t(Text::CatalogPack)));
+            if tick.on_hover_text(self.t(Text::CatalogPackTip)).changed() {
+                self.pack = pack;
+                self.share_out();
+            }
+            ui.add_space(6.0);
+        }
+        kit::caption(ui, self.t(if self.pack { Text::CatalogPackName } else { Text::CatalogName }));
+        let hint = if self.pack { self.t(Text::CatalogPackNoName) } else { "" };
+        ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(hint).desired_width(f32::INFINITY));
         ui.add_space(6.0);
         kit::caption(ui, self.t(Text::CatalogWhere));
         self.tree(ui);
@@ -716,12 +865,18 @@ impl CatalogWindow {
         });
         ui.horizontal(|ui| {
             ui.weak(self.t(Text::CatalogMapsIn));
-            ui.add(egui::TextEdit::singleline(&mut self.maps_folder).desired_width(f32::INFINITY));
+            let folder = if self.pack { &mut self.pack_maps } else { &mut self.maps_folder };
+            ui.add(egui::TextEdit::singleline(folder).desired_width(f32::INFINITY));
         });
-        let maxes = self.maxes();
-        let can = catalog::can_make_corona(&maxes);
-        let (corona, layers) = (self.t(Text::CatalogToCorona), self.t(Text::CatalogCleanLayers));
-        ui.add_enabled(can || maxes.is_empty(), egui::Checkbox::new(&mut self.to_corona, corona)).on_hover_text(self.t(Text::CatalogToCoronaHint));
+        if self.pack {
+            self.pack_options(ui);
+        } else {
+            let maxes = self.maxes();
+            let can = catalog::can_make_corona(&maxes);
+            let tick = egui::Checkbox::new(&mut self.to_corona, Text::CatalogToCorona.get(self.lang));
+            ui.add_enabled(can || maxes.is_empty(), tick).on_hover_text(self.t(Text::CatalogToCoronaHint));
+        }
+        let layers = self.t(Text::CatalogCleanLayers);
         ui.checkbox(&mut self.clean_layers, layers);
         ui.add_space(4.0);
         ui.allocate_ui(Vec2::new(width, 96.0), |ui| {
@@ -731,20 +886,91 @@ impl CatalogWindow {
         self.bottom(ui, answer);
     }
 
+    /// The folders of a pack with `.max` files, and the renderers its models are left in.
+    fn pack_options(&mut self, ui: &mut egui::Ui) {
+        let list: Vec<(&Item, Engine)> = self.entries.iter().map(|e| (&e.item, e.engine)).collect();
+        let sources = pack::sources(&list);
+        let libraries = pack::libraries(self.entries.iter().map(|e| &e.item));
+        let came: Vec<Engine> = self.entries.iter().filter(|e| e.bucket == Bucket::Max).map(|e| e.engine).collect();
+        if sources.len() > 1 {
+            ui.weak(self.t(Text::CatalogSources));
+            egui::ScrollArea::vertical().id_salt("catalog-sources").max_height(84.0).show(ui, |ui| {
+                for source in &sources {
+                    let mut on = self.entries.iter().any(|e| e.bucket == Bucket::Max && e.item.rel == source.rel);
+                    let name = source.rel.rsplit('\\').next().unwrap_or_default();
+                    let engine = if source.engine == Engine::Other { String::new() } else { format!("  ·  {}", engine_name(source.engine)) };
+                    let label = format!("{name}  ·  {}{engine}", source.count);
+                    if ui.add(egui::Checkbox::new(&mut on, label)).on_hover_text(&source.rel).changed() {
+                        for entry in self.entries.iter_mut().filter(|e| e.item.is_max() && e.item.rel == source.rel) {
+                            entry.bucket = if on { Bucket::Max } else { Bucket::Skip };
+                        }
+                    }
+                }
+            });
+        }
+        ui.weak(self.t(Text::CatalogVersions)).on_hover_text(self.t(Text::CatalogVersionsTip));
+        for (n, engine) in ENGINES.into_iter().enumerate() {
+            let from = pack::origin(&came, &libraries, engine);
+            let how = match from {
+                Some(From::Came) => Text::CatalogCame,
+                Some(From::Library) => Text::CatalogFromLibrary,
+                Some(From::Converted) => Text::CatalogFromVray,
+                None => Text::CatalogNoVersion,
+            };
+            let label = format!("{}  ·  {}", engine_name(engine), self.t(how));
+            let mut off = false;
+            let on = if from.is_some() { &mut self.pack_engines[n] } else { &mut off };
+            ui.add_enabled(from.is_some(), egui::Checkbox::new(on, label)).on_hover_text(Text::CatalogVersionsTip.get(self.lang));
+        }
+    }
+
+    /// What a pack is going to leave.
+    fn pack_summary(&self, ui: &mut egui::Ui, pack: &PackPlan) {
+        let files = pack.plan.max_dsts.len() + pack.plan.made.len();
+        let size = catalog::human_size(pack.size);
+        let values: [(&str, &dyn std::fmt::Display); 3] = [("models", &pack.models), ("files", &files), ("size", &size)];
+        ui.label(fill(self.t(Text::CatalogPackSum), &values));
+        if let Some(dir) = &pack.plan.maps_dir {
+            let count = pack.plan.ops.iter().filter(|(_, d)| d.parent() == Some(dir)).count();
+            let values: [(&str, &dyn std::fmt::Display); 2] = [("count", &count), ("skipped", &pack.plan.skipped)];
+            ui.label(format!("{}\\  ·  {}", file_name(dir), fill(self.t(Text::CatalogMapsCount), &values)));
+        } else {
+            ui.colored_label(kit::pal(ui).warn, self.t(Text::CatalogPackNoMaps));
+        }
+        if !pack.plan.made.is_empty() {
+            ui.label(fill(self.t(Text::CatalogPackMade), &[("count", &pack.plan.made.len())]));
+        }
+        if pack.bare > 0 {
+            ui.weak(fill(self.t(Text::CatalogPackBare), &[("count", &pack.bare)]));
+        }
+    }
+
     fn summary(&self, ui: &mut egui::Ui) {
-        let Some(plan) = self.plan() else {
+        let Some(found) = &self.view.plan else {
             let text = if self.source.is_none() {
                 Text::CatalogHint
-            } else if catalog::clean_name(&self.name).is_empty() {
+            } else if !self.pack && catalog::clean_name(&self.name).is_empty() {
                 Text::CatalogNeedName
             } else if self.dest.is_none() {
                 Text::CatalogNeedFolder
             } else {
                 Text::CatalogNeedFiles
             };
-            ui.weak(self.t(text));
+            // what went wrong in the last save: the bar above only has room for a line
+            let told: Vec<&str> = self.status.lines().skip(1).filter(|_| self.source.is_none()).collect();
+            if told.is_empty() {
+                ui.weak(self.t(text));
+            } else {
+                let warn = kit::pal(ui).warn;
+                egui::ScrollArea::vertical().id_salt("catalog-told").max_height(90.0).show(ui, |ui| ui.colored_label(warn, told.join("\n")));
+            }
             return;
         };
+        if self.pack {
+            self.pack_summary(ui, found);
+            return;
+        }
+        let plan = &found.plan;
         egui::ScrollArea::vertical().id_salt("catalog-summary").max_height(90.0).show(ui, |ui| {
             let top: Vec<&PathBuf> = plan.ops.iter().map(|(_, d)| d).filter(|d| d.parent() == self.dest.as_deref()).collect();
             for dst in &top {
@@ -770,7 +996,7 @@ impl CatalogWindow {
         let text = match ask {
             Ask::NoMax => self.t(Text::CatalogAskNoMax).to_string(),
             Ask::Overwrite => {
-                let list = self.plan().map(|p| p.conflicts()).unwrap_or_default();
+                let list = &self.view.conflicts;
                 let names: Vec<String> = list.iter().take(10).map(|p| p.display().to_string()).collect();
                 let values: [(&str, &dyn std::fmt::Display); 2] = [("count", &list.len()), ("files", &names.join("\n"))];
                 fill(self.t(Text::CatalogAskOverwrite), &values)
@@ -820,11 +1046,12 @@ impl CatalogWindow {
     }
 
     fn bottom(&mut self, ui: &mut egui::Ui, answer: &mut Answer) {
-        if !self.busy() && self.plan().is_some_and(|p| !p.conflicts().is_empty()) {
+        if !self.busy() && !self.view.conflicts.is_empty() {
             ui.colored_label(kit::pal(ui).warn, self.t(Text::CatalogExists));
         }
         if let Some(saving) = &self.saving {
-            let part = saving.done as f32 / saving.plan.ops.len().max(1) as f32;
+            let (done, all) = saving.job.as_ref().map_or((saving.done, saving.plan.ops.len()), |j| (saving.prepared, j.len()));
+            let part = done as f32 / all.max(1) as f32;
             ui.add(egui::ProgressBar::new(part).desired_width(ui.available_width()).desired_height(8.0));
         }
         let width = (ui.available_width() - 8.0) / 2.0;
@@ -839,7 +1066,7 @@ impl CatalogWindow {
             } else if kit::sized_button(ui, Kind::Action, None, self.t(Text::Close), width).clicked() {
                 answer.close = true;
             }
-            let ready = !self.busy() && self.plan().is_some();
+            let ready = !self.busy() && self.view.plan.is_some();
             ui.add_enabled_ui(ready, |ui| {
                 if kit::sized_button(ui, Kind::Accent, Some("catalog"), self.t(Text::CatalogGo), width).clicked() {
                     self.save(None);
@@ -856,6 +1083,8 @@ impl CatalogWindow {
         self.take_thumbs(&ctx);
         self.take_drops(&ctx);
         self.delete_key(&ctx);
+        self.propose();
+        self.look();
         let p = kit::pal(ui);
         let bar = egui::Frame::new().fill(p.sidebar).inner_margin(egui::Margin::symmetric(14, 8));
         egui::Panel::top("catalog-top").frame(bar).show(ui, |ui| self.top(ui));
@@ -872,6 +1101,15 @@ impl CatalogWindow {
         });
         self.question(&ctx);
         answer
+    }
+}
+
+fn engine_name(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Corona => "Corona",
+        Engine::VRay => "V-Ray",
+        Engine::FStorm => "FStorm",
+        Engine::Other => "",
     }
 }
 

@@ -328,6 +328,27 @@ pub fn engine_from_classes(classes: &str, dlls: &str) -> Engine {
     winner(usage).or_else(|| winner(score(&format!("{classes}{dlls}")))).unwrap_or(Engine::Other)
 }
 
+/// The first bytes of a zstd stream.
+const ZSTD: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+
+/// A stream by its name, opened. Saved with "Compress on Save", older versions of 3ds Max keep the name of the
+/// stream and write gzip; the newer ones write zstd, after two bytes of their own, in `<name>_Compressed`.
+fn opened<R: Read + Seek>(cf: &mut CompoundFile<R>, name: &str) -> Result<Option<Vec<u8>>, CfbError> {
+    const LIMIT: u64 = 8 << 20;
+    if let Some(data) = cf.read_stream(name, LIMIT)? {
+        return Ok(Some(unpacked(data, LIMIT)));
+    }
+    let Some(data) = cf.read_stream(&format!("{name}_Compressed"), LIMIT)? else { return Ok(None) };
+    let mut out = Vec::new();
+    if let Some(start) = (0..=8).find(|at| data.get(*at..).is_some_and(|d| d.starts_with(&ZSTD)))
+        && let Ok(reader) = ruzstd::decoding::StreamingDecoder::new(&data[start..])
+    {
+        // what was opened before a fault still tells the renderer
+        let _ = reader.take(LIMIT).read_to_end(&mut out);
+    }
+    Ok(Some(out))
+}
+
 /// A stream as 3ds Max wrote it: saved with "Compress on Save", most streams are gzip, and are opened here.
 /// A stream that does not open is given as it is.
 fn unpacked(data: Vec<u8>, limit: u64) -> Vec<u8> {
@@ -344,18 +365,18 @@ fn unpacked(data: Vec<u8>, limit: u64) -> Vec<u8> {
 
 /// The name of the cache of renderers in the data folder. It changed when compressed scenes began to be read:
 /// what the old one says of them is wrong.
-pub const ENGINE_CACHE: &str = "engines-2.json";
+pub const ENGINE_CACHE: &str = "engines-3.json";
 
 /// The renderer a `.max` file was made for; `Other` when it cannot be read.
 pub fn detect_engine(path: &Path) -> Engine {
     let read = || -> Result<(Vec<u8>, Vec<u8>), CfbError> {
         let mut cf = CompoundFile::open(path)?;
-        let classes = match cf.read_stream("ClassDirectory3", 8 << 20)? {
+        let classes = match opened(&mut cf, "ClassDirectory3")? {
             Some(c) => c,
-            None => cf.read_stream("ClassDirectory2", 8 << 20)?.unwrap_or_default(),
+            None => opened(&mut cf, "ClassDirectory2")?.unwrap_or_default(),
         };
-        let dlls = cf.read_stream("DllDirectory", 8 << 20)?.unwrap_or_default();
-        Ok((unpacked(classes, 8 << 20), unpacked(dlls, 8 << 20)))
+        let dlls = opened(&mut cf, "DllDirectory")?.unwrap_or_default();
+        Ok((classes, dlls))
     };
     match read() {
         Ok((classes, dlls)) => engine_from_classes(&utf16(&classes), &utf16(&dlls)),
@@ -775,6 +796,17 @@ mod tests {
         let (classes, dlls) = (gzip(&utf16("CoronaMtl\0Multi/Sub-Object\0CoronaRenderer\0")), gzip(&utf16("coronamax2020.dlr\0")));
         std::fs::write(&path, compound(&[("ClassDirectory3", &classes), ("DllDirectory", &dlls)])).unwrap();
         assert_eq!(detect_engine(&path), Engine::Corona);
+        // the newer versions write zstd, under another name and after two bytes of their own
+        let zstd = |data: &[u8]| {
+            let mut out = vec![0xff, 0xff];
+            out.extend(ruzstd::encoding::compress_to_vec(data, ruzstd::encoding::CompressionLevel::Fastest));
+            out
+        };
+        let (classes, dlls) = (zstd(&utf16("VRayMtl\0VRay2SidedMtl\0CoronaRenderer\0")), zstd(&utf16("vrender2026.dlr\0")));
+        std::fs::write(&path, compound(&[("ClassDirectory3_Compressed", &classes), ("DllDirectory_Compressed", &dlls)])).unwrap();
+        assert_eq!(detect_engine(&path), Engine::VRay);
+        std::fs::write(&path, compound(&[("ClassDirectory3_Compressed", &[0xff, 0xff, 0x28, 0xb5, 0x2f, 0xfd, 9, 9])])).unwrap();
+        assert_eq!(detect_engine(&path), Engine::Other);
         // a stream that only looks compressed is read as it is
         assert_eq!(unpacked(vec![0x1f, 0x8b, 1, 2], 100), [0x1f, 0x8b, 1, 2]);
         std::fs::write(&path, b"broken").unwrap();

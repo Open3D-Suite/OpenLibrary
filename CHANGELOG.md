@@ -4,6 +4,25 @@ What changed for users in each version of OpenLibrary, newest first.
 
 ## In development
 
+- **Packs in Catalogue.** A download with several models (a volume of trees, a set of chairs) is recognised, and each
+  model goes to the library with its own name and its own picture, all in one folder, with the textures of them all
+  once in `Maps` beside. The folder is proposed like the ones next to it (`VOL.046` beside `VOL.045`). Repeated
+  pictures, catalogue sheets and files for other programs are left out. Untick *Several models* to make versions of
+  one model with all the `.max`, as until now.
+- **A pack in Corona, in V-Ray or in both.** You choose, and see the size before saving. A version the pack does not
+  have as a `.max` is made by a 3ds Max in the background with the materials its maker left in a `.mat` library, or
+  with the Corona Converter when there is none. With both, each model is one card, and the one of your renderer comes
+  in.
+- **Archives inside a download are opened too.** A `.rar` with several `.7z` inside no longer looks empty.
+- **Maps kept beside a volume are found.** In a pack left as it came, with the `.max` in one folder and the textures in
+  another one next to it (`VOL.100\V100_Maps`), OpenLibrary said that the maps were missing, and models came in
+  without them.
+- **The renderer of scenes compressed by recent versions of 3ds Max.** With *Compress on Save* on, 3ds Max 2026 writes
+  in a new way, and those models had no renderer badge. The first time it opens, OpenLibrary reads the renderers again.
+- **Smaller files.** The `.max` that Catalogue prepares are saved compressed, also when your 3ds Max does not do it;
+  your settings are not changed.
+- **What went wrong in Catalogue can be read.** The notices after saving were cut in the bar at the top.
+- **A folder opened in Catalogue is only copied.** Its files are never moved from where you have them.
 - **After relinking, remove at once what you do not want.** When *Relink › Inside the .max…* ends and something is
   still lost, a window tells what it is, by type (`.cube`, `.hdr`, checker, `.jpg`...), with how many of each and
   their names. Tick the types you do not want and they are removed from all those `.max` in one go, by a 3ds Max in

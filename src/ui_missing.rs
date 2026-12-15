@@ -224,7 +224,7 @@ impl MissingWindow {
                 .clicked()
             {
                 for row in self.rows.iter_mut().filter(|r| r.state == State::Nearby && r.change.is_none()) {
-                    row.change = missing::nearby(&row.file, &row.stored).map(Change::To);
+                    row.change = missing::nearby(&row.file, &row.stored, &self.roots).map(Change::To);
                 }
             }
             if ui.add_enabled_ui(idle && some, |ui| button(ui, Kind::Action, None, self.t(Text::MissingRemove))).inner.clicked() {

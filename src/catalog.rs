@@ -55,11 +55,11 @@ impl Item {
     }
 }
 
-fn extension(path: &Path) -> String {
+pub(crate) fn extension(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
-fn stem(name: &str) -> &str {
+pub(crate) fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(s, _)| s)
 }
 
@@ -95,12 +95,12 @@ const MAP_EXTS: [&str; 20] = [
     "jpg", "jpeg", "png", "bmp", "tif", "tiff", "webp", "tga", "exr", "hdr", "hdri", "psd", "dds", "gif", "tx", "jxr", "ies", "vrmesh", "cgeo", "vdb",
 ];
 
-fn is_map(item: &Item) -> bool {
+pub(crate) fn is_map(item: &Item) -> bool {
     MAP_EXTS.contains(&item.ext.as_str())
 }
 
 /// Whether a folder's name says it holds maps.
-fn is_maps_folder(rel: &str) -> bool {
+pub(crate) fn is_maps_folder(rel: &str) -> bool {
     const WORDS: [&str; 13] =
         ["map", "maps", "texture", "textures", "textura", "texturas", "tex", "bitmap", "bitmaps", "image", "images", "material", "materials"];
     rel.to_lowercase().split(['\\', '/', ' ', '_', '.', '-']).any(|w| WORDS.contains(&w))
@@ -237,6 +237,10 @@ pub struct Plan {
     pub clean_layers: bool,
     /// The `.max` copied.
     pub max_dsts: Vec<PathBuf>,
+    /// What a 3ds Max does with the models of a pack (`src/pack.rs`): a line per `.max`.
+    pub pack: Vec<Vec<String>>,
+    /// The `.max` of a pack made there, which did not come.
+    pub made: Vec<PathBuf>,
 }
 
 /// What is to be catalogued.
@@ -281,21 +285,21 @@ impl Plan {
             let number = if i == 0 { String::new() } else { format!("_{}", i + 1) };
             plan.ops.push((src.clone(), dest.join(format!("{name}{number}.{}", extension(src)))));
         }
-        plan.add_maps(request);
-        plan
-    }
-
-    fn add_maps(&mut self, request: &Request<'_>) {
-        if request.others.is_empty() {
-            return;
-        }
         let folder = match clean_name(request.maps_folder) {
             folder if folder.is_empty() => MAPS_FOLDER.to_string(),
             folder => folder,
         };
-        let dir = request.dest.join(folder).join(request.name);
+        plan.add_maps(request.others, request.dest.join(folder).join(request.name));
+        plan
+    }
+
+    /// The maps, all to one folder: one that came twice is copied once, and two of one name are told apart.
+    pub(crate) fn add_maps(&mut self, others: &[PathBuf], dir: PathBuf) {
+        if others.is_empty() {
+            return;
+        }
         let mut seen: HashMap<String, HashSet<u64>> = HashMap::new();
-        for src in request.others {
+        for src in others {
             let mut name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let size = std::fs::metadata(src).map_or(u64::MAX, |m| m.len());
             if let Some(sizes) = seen.get(&name.to_lowercase()) {
@@ -318,13 +322,27 @@ impl Plan {
         self.maps_dir = Some(dir);
     }
 
-    /// The destinations that exist already.
+    /// The destinations that exist already. Each folder is listed once: they may be hundreds of files, on a NAS.
     pub fn conflicts(&self) -> Vec<PathBuf> {
-        self.ops.iter().chain(&self.corona).map(|(_, dst)| dst).filter(|d| d.exists()).cloned().collect()
+        let mut folders: HashMap<&Path, HashSet<String>> = HashMap::new();
+        let mut out = Vec::new();
+        for path in self.ops.iter().chain(&self.corona).map(|(_, dst)| dst).chain(&self.made) {
+            let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { continue };
+            let names = folders.entry(dir).or_insert_with(|| {
+                std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect()
+            });
+            if names.contains(&name.to_string_lossy().to_lowercase()) {
+                out.push(path.clone());
+            }
+        }
+        out
     }
 
     /// What a 3ds Max in the background does once the files are copied, if anything.
     pub fn job(&self) -> Option<Job> {
+        if !self.pack.is_empty() {
+            return Some(Job { function: "olib_batchPack", arguments: Vec::new(), lines: self.pack.clone(), stall: Duration::from_secs(1800) });
+        }
         let lines: Vec<Vec<String>> = self
             .max_dsts
             .iter()
@@ -337,14 +355,20 @@ impl Plan {
         (!lines.is_empty()).then(|| Job { function: "olib_batchPrepare", arguments: Vec::new(), lines, stall: Duration::from_secs(1800) })
     }
 
-    /// Copies (or moves) the files; how many it left. A file is written whole beside its place and then takes
-    /// it, so that what was there is lost only once the new one is safe.
-    pub fn apply(&self, moving: bool, cancelled: &dyn Fn() -> bool, progress: &mut dyn FnMut(usize)) -> Result<usize, (PathBuf, std::io::Error)> {
+    /// Copies the files; how many it left. Those under `own`, the app's own copy of the download, are moved. A file
+    /// is written whole beside its place and then takes it, so that what was there is lost only once the new one is
+    /// safe.
+    pub fn apply(
+        &self,
+        own: Option<&Path>,
+        cancelled: &dyn Fn() -> bool,
+        progress: &mut dyn FnMut(usize),
+    ) -> Result<usize, (PathBuf, std::io::Error)> {
         for (done, (src, dst)) in self.ops.iter().enumerate() {
             if cancelled() {
                 return Ok(done);
             }
-            place(src, dst, moving).map_err(|e| (dst.clone(), e))?;
+            place(src, dst, own.is_some_and(|own| src.starts_with(own))).map_err(|e| (dst.clone(), e))?;
             progress(done + 1);
         }
         Ok(self.ops.len())
@@ -493,14 +517,15 @@ mod tests {
         std::fs::write(&dst, "old").unwrap();
         let plan = Plan { ops: vec![(src.clone(), dst.clone())], ..Plan::default() };
         assert_eq!(plan.conflicts(), std::slice::from_ref(&dst));
-        assert_eq!(plan.apply(false, &|| false, &mut |_| {}).unwrap(), 1);
+        // only what is under the app's own folder is moved
+        assert_eq!(plan.apply(Some(&dir.join("other")), &|| false, &mut |_| {}).unwrap(), 1);
         assert_eq!(std::fs::read_to_string(&dst).unwrap(), "new");
         assert!(src.exists());
-        assert_eq!(plan.apply(true, &|| false, &mut |_| {}).unwrap(), 1);
+        assert_eq!(plan.apply(Some(&dir), &|| false, &mut |_| {}).unwrap(), 1);
         assert!(!src.exists() && !dir.join("lib").join("Sofa.max.part").exists());
-        assert!(plan.apply(false, &|| false, &mut |_| {}).is_err());
+        assert!(plan.apply(None, &|| false, &mut |_| {}).is_err());
         assert_eq!(std::fs::read_to_string(&dst).unwrap(), "new");
-        assert_eq!(plan.apply(false, &|| true, &mut |_| {}).unwrap(), 0);
+        assert_eq!(plan.apply(None, &|| true, &mut |_| {}).unwrap(), 0);
     }
 
     #[test]

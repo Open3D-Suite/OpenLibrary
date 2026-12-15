@@ -22,6 +22,7 @@ pub mod maxlink;
 pub mod missing;
 pub mod modelstats;
 pub mod open3d_settings;
+pub mod pack;
 pub mod platform;
 pub mod quicklook;
 pub mod settings;

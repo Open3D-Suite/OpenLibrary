@@ -10,6 +10,8 @@
     olib_batchStats jobsFile logFile                            file
     olib_batchPaths jobsFile logFile                            file | stored path | new path | stored | new...
     olib_batchPrepare jobsFile logFile                          file | clean layers (1/0) | Corona file to make
+    olib_batchPack jobsFile logFile                             file | clean layers (1/0) | folder of the maps |
+                                                                file to write | engine | from... (see there)
 */
 
 fn olib_jobLines jobsFile =
@@ -328,6 +330,111 @@ fn olib_batchPrepare jobsFile logFile =
         )
         catch ( ok = false; msg = olib_oneLine (getCurrentException()) )
         olib_jobLog logFile ok n msg
+        resetMaxFile #noPrompt
+    )
+    n
+)
+
+-- The renderer of an engine ("corona", "vray"), made current; false when it is not installed.
+fn olib_useRenderer engine =
+(
+    local wanted = if engine == "corona" then "Corona*" else "V_Ray*"
+    if matchPattern ((classof renderers.current) as string) pattern:wanted do return true
+    for c in RendererClass.classes where matchPattern (c as string) pattern:wanted and not (matchPattern (c as string) pattern:"*GPU*") do
+    (
+        renderers.current = c()
+        return true
+    )
+    false
+)
+
+-- Gives every object the material its maker left in a library for another engine: the one called like the
+-- material it has, or else the one whose name starts the object's. True when none was left without.
+fn olib_libraryMaterials libFile =
+(
+    local lib = loadTempMaterialLibrary libFile
+    if lib == undefined or lib.count == 0 do return false
+    local given = 0
+    local without = 0
+    for o in objects where (superclassof o) == GeometryClass and not (isKindOf o TargetObject) do
+    (
+        local hit = undefined
+        if o.material != undefined do
+            for i = 1 to lib.count while hit == undefined where (stricmp lib[i].name o.material.name) == 0 do hit = lib[i]
+        if hit == undefined do
+            for i = 1 to lib.count where matchPattern o.name pattern:(lib[i].name + "*") do
+                if hit == undefined or lib[i].name.count > hit.name.count do hit = lib[i]
+        if hit == undefined then without += 1
+        else
+        (
+            o.material = hit
+            given += 1
+        )
+    )
+    given > 0 and without == 0
+)
+
+-- Points the external files of a .max, without opening it, at those of the same name in a folder.
+fn olib_pointAt f folder =
+(
+    local meta = getMAXFileAssetMetadata f
+    if meta == undefined do return false
+    local changed = false
+    for a in meta do
+    (
+        local parts = filterString (a.filename as string) "\\/"
+        if parts.count > 0 and doesFileExist (folder + "\\" + parts[parts.count]) do
+        (
+            a.filename = folder + "\\" + parts[parts.count]
+            changed = true
+        )
+    )
+    if changed then (setMAXFileAssetMetadata f meta) == true else true
+)
+
+-- The models of a pack, each in the engines asked for. After the folder of the maps, three fields per file to
+-- write: the file, its engine and where its materials come from: "" (the .max as it is), "convert" (the Corona
+-- Converter) or a material library of the pack. The .max read is only written when it is one of them. Reasons the
+-- app has words for, besides those of olib_batchPrepare: engine, library.
+fn olib_batchPack jobsFile logFile =
+(
+    local n = 0
+    for j in (olib_jobLines jobsFile) while not (olib_stopAsked logFile) do
+    (
+        n += 1
+        local msg = ""
+        try
+        (
+            local clean = j[2] == "1"
+            local open = clean
+            for i = 4 to j.count by 3 where j[i + 2] != "" do open = true
+            local ver = getMaxFileVersionData j[1]
+            local srcYear = if ver != undefined and ver[1] != undefined then 1998 + ver[1] / 1000 else 0
+            if open and not (loadMaxFile j[1] quiet:true useFileUnits:true) then msg = "open"
+            else
+            (
+                if clean do olib_cleanLayers()
+                for i = 4 to j.count by 3 while msg == "" do
+                (
+                    local source = j[i + 2]
+                    if source == "convert" then
+                    (
+                        if not (olib_loadConverter()) then msg = "converter"
+                        else if vray == undefined then msg = "vray"
+                        else olib_toCorona()
+                    )
+                    else if source != "" do
+                    (
+                        if not (olib_useRenderer j[i + 1]) then msg = "engine"
+                        else if not (olib_libraryMaterials source) do msg = "library"
+                    )
+                    if msg == "" and (clean or source != "") and not (olib_saveLike j[i] srcYear) do msg = "save"
+                    if msg == "" and j[3] != "" and not (olib_pointAt j[i] j[3]) do msg = "save"
+                )
+            )
+        )
+        catch ( msg = olib_oneLine (getCurrentException()) )
+        olib_jobLog logFile (msg == "") n msg
         resetMaxFile #noPrompt
     )
     n

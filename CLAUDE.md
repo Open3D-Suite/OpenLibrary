@@ -64,7 +64,7 @@ Update it in the same commit as a change that makes it old.
 - `src/platform.rs`: every call to Windows but one.
 - `src/maxfile.rs`: reads a `.max` without 3ds Max (compound file): its renderer (`detect_engine`), the viewport
   capture 3ds Max saved in it (`embedded_thumbnail`) and its external files (`read_assets`); `EngineCache`
-  keeps each file's renderer by date and size in `engines-2.json` of the data folder (scenes saved with "Compress on Save" have gzip streams: `unpacked`).
+  keeps each file's renderer by date and size in `engines-3.json` of the data folder (scenes saved with "Compress on Save" have gzip streams, `unpacked`, or zstd ones named `<name>_Compressed`, `opened`: 3ds Max 2026 writes the second).
 - `src/library.rs`: the index of a library (`LibraryIndex`): assets by engine suffix (`split_engine_suffix`), their
   previews, a cache per set of roots (`cache_name`) and a scan that lists again only the folders whose date changed;
   `hidden_folders` for the folders not shown.
@@ -98,13 +98,20 @@ Update it in the same commit as a change that makes it old.
   `bridge/olib_batch.ms` and a line per file; `run` reads its log, gives up a file that stalls and goes on with the
   rest. It sets `OPENLIBRARY_BATCH`, with which an installed bridge does not start. `olib_batch.ms` travels in the
   exe and is never installed in 3ds Max. A job that writes the person's `.max` (`GENTLE`, `olib_batchPaths`) is not
-  killed when it is cancelled: a `stop` file beside the log makes it end after the file it is at.
+  killed when it is cancelled: a `stop` file beside the log makes it end after the file it is at. Those that save
+  models (`SAVES`) run with `-i` and a copy of the person's `3dsMax.ini` with `WriteCompressed=1`. A script is checked
+  only by running it: `from` is a reserved word of MAXScript, for one, and a slip stops the whole file.
 - `src/modelstats.rs`: faces, vertices, displacement and animation of a model, kept in `model_stats.json`.
 - `src/missing.rs`: the external files a `.max` does not find (`externals`), and the job that changes or removes
   their paths without opening it. `leftovers` puts what is missing in several by type, those of `is_disposable`
-  (`.cube`, `.hdr`, checker) first. `CheckCache` keeps what was found in `external_files.json`.
+  (`.cube`, `.hdr`, checker) first. `CheckCache` keeps what was found in `external_files.json`. `maps_beside`: the
+  folders of maps of a pack left as it came, beside the folder of its `.max`; never out of the library.
 - `src/archives.rs`: opens a download with the 7-Zip, NanaZip or UnRAR installed, or the `tar` of Windows; its parts
-  (`volumes`). `src/surfaces.rs` also lists the HDRIs of an `hdri` tab (`build_hdris`: one card per name, `.hdr` before `.exr`, the picture of the same name as preview) and `src/hdrthumb.rs` makes a picture of a `.hdr` row by row (they may be 14000 pixels wide); `set_environment` (protocol 4) puts one as the environment. `src/catalog.rs`: the proposed share (`guess`: the `.max`, the maps of `MAP_EXTS`, nothing else), the names and the copy (`Plan`).
+  (`volumes`), and those inside it (`extract_inside`). `src/surfaces.rs` also lists the HDRIs of an `hdri` tab (`build_hdris`: one card per name, `.hdr` before `.exr`, the picture of the same name as preview) and `src/hdrthumb.rs` makes a picture of a `.hdr` row by row (they may be 14000 pixels wide); `set_environment` (protocol 4) puts one as the environment. `src/catalog.rs`: the proposed share (`guess`: the `.max`, the maps of `MAP_EXTS`, nothing else), the names and the copy (`Plan`; only what is in the app's own folder is moved, the rest is copied).
+- `src/pack.rs`: a download with several models (`is_pack`): `guess` pairs each `.max` with its picture, `libraries`
+  finds the maker's `.mat` of each renderer, `folder_name` follows the folders beside it, and `plan` gives a
+  `catalog::Plan` with the job of `olib_batchPack`. `origin` says how each version is had: as it came, with the
+  library, or converted.
 - `src/surfaces.rs`: materials and textures: `parse_name` (channel, resolution), `real_size`, `build_materials`,
   `build_textures`, and `SurfaceIndex` with its cache (`surf_*.json`), which also keeps the pixels of the colour maps.
 - `src/interiors.rs`: the wParallax and ShadersBOX rooms (`build_interiors`).

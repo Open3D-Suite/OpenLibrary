@@ -25,7 +25,9 @@ const POLL: Duration = Duration::from_millis(500);
 
 /// What writes again the person's own files: cancelled, it ends after the one being written, for no file is left
 /// half done.
-const GENTLE: &str = "olib_batchPaths";
+const GENTLE: [&str; 2] = ["olib_batchPaths", "olib_batchPack"];
+/// What saves scenes: they are saved compressed, as downloads come (three times smaller).
+const SAVES: [&str; 2] = ["olib_batchPrepare", "olib_batchPack"];
 /// The file that asks for that, beside the log.
 const STOP: &str = "stop";
 
@@ -185,16 +187,49 @@ fn read_log(log: &Path) -> Vec<Outcome> {
         .collect()
 }
 
-fn start(maxbatch: &Path, script: &Path) -> io::Result<Box<dyn Process>> {
+/// The settings of 3ds Max with "Compress on Save" on; `None` when it is not there to be changed, or is on.
+fn compressed(settings: &[u8]) -> Option<Vec<u8>> {
+    let wide = settings.strip_prefix(&[0xFF, 0xFE]);
+    let text = match wide {
+        Some(bytes) => String::from_utf16(&bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()).ok()?,
+        None => String::from_utf8(settings.to_vec()).ok()?,
+    };
+    let changed = text.replace("WriteCompressed=0", "WriteCompressed=1");
+    if changed == text {
+        return None;
+    }
+    Some(match wide {
+        Some(_) => [0xFF, 0xFE].into_iter().chain(changed.encode_utf16().flat_map(u16::to_le_bytes)).collect(),
+        None => changed.into_bytes(),
+    })
+}
+
+/// A copy of the person's settings of that 3ds Max that saves compressed, for this job alone: theirs stay as they are.
+fn compressed_settings(maxbatch: &Path, dir: &Path) -> Option<PathBuf> {
+    let year = maxbatch.parent()?.file_name()?.to_str()?.strip_prefix("3ds Max ")?.to_string();
+    let base = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Autodesk").join("3dsMax").join(format!("{year} - 64bit"));
+    let files = fs::read_dir(base).ok()?.flatten().map(|e| e.path().join("3dsMax.ini"));
+    // a folder per language: the one used last
+    let newest = files.filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).max()?.1;
+    let (copy, settings) = (dir.join("3dsMax.ini"), compressed(&fs::read(newest).ok()?)?);
+    fs::create_dir_all(dir).and_then(|()| fs::write(&copy, settings)).ok()?;
+    Some(copy)
+}
+
+fn start(maxbatch: &Path, script: &Path, settings: Option<&Path>) -> io::Result<Box<dyn Process>> {
     let mut command = Command::new(maxbatch);
     command.args(SAFE).arg(script).env(VARIABLE, "1");
+    if let Some(settings) = settings {
+        command.arg("-i").arg(settings);
+    }
     Ok(Box::new(MaxProcess(quiet(&mut command).spawn()?)))
 }
 
 /// Runs a job to its end; `done` is told each line as it ends, by its number from 0. Returns an error when
 /// 3ds Max cannot be started, or ends again and again without doing anything.
 pub fn run(maxbatch: &Path, dir: &Path, job: &Job, cancelled: &dyn Fn() -> bool, done: &mut dyn FnMut(usize, Outcome)) -> Result<(), String> {
-    let result = run_with(dir, job, cancelled, done, &mut |script| start(maxbatch, script), POLL);
+    let settings = SAVES.contains(&job.function).then(|| compressed_settings(maxbatch, dir)).flatten();
+    let result = run_with(dir, job, cancelled, done, &mut |script| start(maxbatch, script, settings.as_deref()), POLL);
     let _ = fs::remove_dir_all(dir); // only this job's scripts and log
     result
 }
@@ -227,7 +262,7 @@ fn run_with(
                 }
             }
             let stop = cancelled();
-            if stop && job.function == GENTLE && !asked {
+            if stop && GENTLE.contains(&job.function) && !asked {
                 asked = fs::write(dir.join(STOP), b"").is_ok();
             }
             if ended || (stop && !asked) {
@@ -355,11 +390,19 @@ mod tests {
         }
         let dir = folder("gentle");
         let mut job = job(3);
-        job.function = GENTLE;
+        job.function = GENTLE[0];
         let mut outcomes = Vec::new();
         let launch = &mut |script: &Path| Ok(Box::new(Writes(script.parent().unwrap().to_path_buf())) as Box<dyn Process>);
         let result = run_with(&dir, &job, &|| dir.join("jobs.txt").exists(), &mut |n, o| outcomes.push((n, o)), launch, Duration::from_millis(1));
         assert_eq!((outcomes, result), (vec![(0, Ok(vec!["2".to_string()]))], Ok(())));
+    }
+
+    #[test]
+    fn scenes_are_saved_compressed_with_a_copy_of_the_settings() {
+        let wide = |text: &str| -> Vec<u8> { [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect() };
+        assert_eq!(compressed(&wide("[Performance]\r\nWriteCompressed=0\r\n")), Some(wide("[Performance]\r\nWriteCompressed=1\r\n")));
+        assert_eq!(compressed(b"WriteCompressed=0"), Some(b"WriteCompressed=1".to_vec()));
+        assert_eq!(compressed(&wide("WriteCompressed=1")), None);
     }
 
     #[test]
@@ -385,7 +428,7 @@ mod tests {
     #[test]
     fn every_job_function_is_in_the_script_that_travels() {
         let text = String::from_utf8_lossy(BATCH);
-        for name in ["olib_batchPreviews", "olib_batchStats", "olib_batchPaths", "olib_batchPrepare"] {
+        for name in ["olib_batchPreviews", "olib_batchStats", "olib_batchPaths", "olib_batchPrepare", "olib_batchPack"] {
             assert!(text.contains(&format!("fn {name} ")), "{name}");
         }
         assert!(text.contains(&format!("(getFilenamePath logFile) + \"{STOP}\"")), "it stops when it is asked to");

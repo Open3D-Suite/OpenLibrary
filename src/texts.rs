@@ -279,6 +279,44 @@ texts! {
         "{count} archivos ({skipped} repetidos fuera)";
     CatalogNoPreview => "Without a preview: drag an image to list 2, or make it later.",
         "Sin preview: arrastra una imagen a la lista 2 o hazlo después.";
+    CatalogPack => "Several models: each keeps its name",
+        "Varios modelos: cada uno con su nombre";
+    CatalogPackTip => "For packs: a folder with every model and its own image, and the textures of them all once. Without it, all the .max are versions of one model.",
+        "Para packs: una carpeta con cada modelo y su imagen, y las texturas de todos una sola vez. Sin esto, todos los .max son versiones de un solo modelo.";
+    CatalogPackName => "New folder for the pack",
+        "Carpeta nueva para el pack";
+    CatalogPackNoName => "Empty: straight into the folder chosen",
+        "Vacío: directamente en la carpeta elegida";
+    CatalogVersions => "Leave each model in",
+        "Dejar cada modelo en";
+    CatalogVersionsTip => "With both, each model is one card and the .max of your renderer is the one that comes in.",
+        "Con los dos, cada modelo es una sola tarjeta y entra el .max de tu motor.";
+    CatalogCame => "comes in the pack",
+        "viene en el pack";
+    CatalogFromLibrary => "with the materials of the pack",
+        "con los materiales del pack";
+    CatalogFromVray => "converted from V-Ray",
+        "convertido desde V-Ray";
+    CatalogNoVersion => "not in this pack",
+        "no está en este pack";
+    CatalogSources => "Folders of the pack",
+        "Carpetas del pack";
+    CatalogPackSum => "{models} models · {files} .max · about {size}",
+        "{models} modelos · {files} .max · unos {size}";
+    CatalogPackMade => "{count} .max made by a 3ds Max in the background",
+        "{count} .max los hace un 3ds Max en segundo plano";
+    CatalogPackNoMaps => "This download brings no textures",
+        "Esta descarga no trae texturas";
+    CatalogPackBare => "{count} models without an image of their own",
+        "{count} modelos sin imagen propia";
+    CatalogPreparingPack => "A 3ds Max in the background is preparing the models: {done} of {count}…",
+        "Un 3ds Max en segundo plano está preparando los modelos: {done} de {count}…";
+    CatalogMore => "…and {count} more.",
+        "…y {count} más.";
+    ReasonEngine => "That renderer must be installed to leave the model in it.",
+        "Hace falta tener instalado ese motor para dejar el modelo en él.";
+    ReasonLibrary => "The pack's materials do not match this model.",
+        "Los materiales del pack no corresponden a este modelo.";
     CatalogNeedName => "Write the model's name.",
         "Escribe el nombre del modelo.";
     CatalogNeedFolder => "Choose in the tree the folder to save it in.",
