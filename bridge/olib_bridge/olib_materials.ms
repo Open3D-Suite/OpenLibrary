@@ -645,17 +645,19 @@ fn olib_fitUvw nodes mat mode xCm yCm zCm =
             local u = undefined
             for md in n.modifiers where md.name == "OpenLibrary UVW" do u = md
             if u == undefined do ( u = Uvwmap name:"OpenLibrary UVW"; addModifier n u )
+            -- controllers of its own: the ones it had may be those of the triplanar of another material
+            for p in #(#width, #length, #height) do setPropertyController u p (Bezier_Float())
             u.maptype = 4
             u.realWorldMapSize = (mode == "realworld")
-            if mode == "triplanar" then
-                for p in #(#width, #length, #height) do setPropertyController u p ctrl
-            else if mode == "box" do
+            if mode != "realworld" do
             (
-                -- controllers of its own: the ones it had may be those of the triplanar of another material
-                for p in #(#width, #length, #height) do setPropertyController u p (Bezier_Float())
-                u.width = olib_cm xCm
-                u.length = olib_cm yCm
-                u.height = olib_cm zCm
+                -- always a size first: a new modifier without one takes 1 when it is first drawn, and would write it
+                -- in the triplanar
+                local xyz = if ctrl == undefined then #(olib_cm xCm, olib_cm yCm, olib_cm zCm) else #(ctrl.value, ctrl.value, ctrl.value)
+                u.width = xyz[1]
+                u.length = xyz[2]
+                u.height = xyz[3]
+                if ctrl != undefined do for p in #(#width, #length, #height) do setPropertyController u p ctrl
             )
         )
         catch ( format "OpenLibrary: the mapping of % could not be set: %\n" n.name (getCurrentException()) )
