@@ -2,7 +2,7 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
-## In development
+## 0.1.9 — 2026-12-16
 
 - **Your renderers, asked from the start.** The welcome has a third step with the renderers you work with. If you
   already had OpenLibrary, it asks you once when it opens, and then offers the new bridge if yours is old.
