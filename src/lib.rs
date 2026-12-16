@@ -9,6 +9,7 @@ pub mod badges;
 pub mod bridge_install;
 pub mod catalog;
 pub mod favorites;
+pub mod folder_picks;
 pub mod foldericons;
 pub mod foldertree;
 pub mod hdrthumb;

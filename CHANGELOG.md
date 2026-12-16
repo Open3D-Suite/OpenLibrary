@@ -4,6 +4,14 @@ What changed for users in each version of OpenLibrary, newest first.
 
 ## In development
 
+- **Choose which folders of a tab are shown.** In *Settings › Tabs*, each folder has an arrow that opens what is inside,
+  with ticks: untick what you do not want in that tab, at any depth. One folder (`Textures`) is then enough, instead of
+  adding the makers one by one, and each tab may show other parts of it. What is hidden is not read either. *Hide this folder*, in the menu of the tree, is now for that tab alone. The choice is the team's, with
+  a shared workspace: update OpenLibrary in every computer before using it.
+- **Adding the folder above replaces those inside it.** The tab goes on showing the same: what was not in it is left
+  unticked. Favourites, sizes and mapping of each material are kept, and what was already read is not read again.
+- **The tree of folders opens as you left it**, in every tab. Folders started closed in some tabs and open in others,
+  depending on how many the settings had.
 - **Packs in Catalogue.** A download with several models (a volume of trees, a set of chairs) is recognised, and each
   model goes to the library with its own name and its own picture, all in one folder, with the textures of them all
   once in `Maps` beside. The folder is proposed like the ones next to it (`VOL.046` beside `VOL.045`). Repeated

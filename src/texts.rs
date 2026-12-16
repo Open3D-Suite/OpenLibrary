@@ -982,6 +982,18 @@ texts! {
         "Carpetas de «{name}»";
     SetRowsHint => "The ticked rows are shown above the folder tree.",
         "Las filas marcadas se ven arriba del árbol de carpetas.";
+    SetPicksHint => "Open a folder with its arrow and untick what you do not want in this tab. New folders come ticked.",
+        "Abre una carpeta con su flecha y desmarca lo que no quieras en esta pestaña. Las carpetas nuevas salen marcadas.";
+    SetShowAll => "Show all",
+        "Ver todas";
+    SetShowNone => "Hide all",
+        "Ocultar todas";
+    SetNoSubfolders => "There are no folders inside.",
+        "No tiene carpetas dentro.";
+    SetHiddenCount => "{count} hidden",
+        "{count} ocultas";
+    SetAdopted => "«{name}» takes the place of {count} folders of this tab that are inside it. The tab shows the same: the rest of its folders is unticked.",
+        "«{name}» sustituye a {count} carpetas de esta pestaña que están dentro de ella. La pestaña enseña lo mismo: el resto de sus carpetas queda sin marcar.";
     SetNoTabs => "Make a tab to add folders to it.",
         "Crea una pestaña para añadirle carpetas.";
     SetLostFolder => "The folders in this colour cannot be reached now.",

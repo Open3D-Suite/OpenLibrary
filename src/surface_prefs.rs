@@ -2,6 +2,7 @@
 //! What is remembered of each material (its real size and its mapping), the options of the surface tabs, and the
 //! requests to 3ds Max that come out of them.
 
+use crate::favorites::Key;
 use crate::interiors::{self, Light, Room};
 use crate::library::norm_key;
 use crate::settings::Settings;
@@ -55,15 +56,15 @@ impl Mapping {
 
 /// The key a material is remembered by: relative to its root folder ("02_poliigon/bricks/oak|pbr"), so that it
 /// is the same with the library open as a drive or as a server.
-pub fn stored_key(roots: &[PathBuf], material: &Material) -> String {
+pub fn stored_key(roots: &[PathBuf], material: &Material) -> Key {
     let suffix = if material.is_library() { "|mat" } else { "|pbr" };
-    crate::favorites::rel_key(roots, &norm_key(&material.folder.join(&material.name)), suffix)
+    Key::new(roots, &norm_key(&material.folder.join(&material.name)), suffix)
 }
 
 /// What is remembered of a material; the Python version's oldest keys, the whole path, are read too.
 fn stored<'a>(settings: &'a Settings, store: &str, roots: &[PathBuf], material: &Material) -> Option<&'a Value> {
-    let list = settings.data.get(store)?;
-    list.get(stored_key(roots, material)).or_else(|| list.get(material.key()))
+    let list = settings.data.get(store)?.as_object()?;
+    stored_key(roots, material).find(list).or_else(|| list.get(&material.key()))
 }
 
 /// Remembers a value of a material, or forgets it.
@@ -73,11 +74,12 @@ pub fn remember(settings: &mut Settings, store: &str, roots: &[PathBuf], materia
         *list = json!({});
     }
     if let Some(list) = list.as_object_mut() {
+        let key = stored_key(roots, material);
         list.remove(&material.key());
-        match value {
-            Some(value) => list.insert(stored_key(roots, material), value),
-            None => list.remove(&stored_key(roots, material)),
-        };
+        key.forget(list);
+        if let Some(value) = value {
+            list.insert(key.stored, value);
+        }
     }
 }
 
@@ -243,10 +245,10 @@ mod tests {
     #[test]
     fn a_material_is_remembered_the_same_from_a_drive_and_from_a_server() {
         let mut material = oak();
-        assert_eq!(stored_key(&[r"B:\Lib\Vendor".into()], &material), "vendor/wood/oak|pbr");
+        assert_eq!(stored_key(&[r"B:\Lib\Vendor".into()], &material).stored, "vendor/wood/oak|pbr");
         material.folder = r"\\SERVER\Lib\Vendor\Wood".into();
-        assert_eq!(stored_key(&[r"\\server\lib\vendor\".into()], &material), "vendor/wood/oak|pbr");
-        assert_eq!(stored_key(&[r"C:\Other".into()], &material), material.key());
+        assert_eq!(stored_key(&[r"\\server\lib\vendor\".into()], &material).stored, "vendor/wood/oak|pbr");
+        assert_eq!(stored_key(&[r"C:\Other".into()], &material).stored, material.key());
     }
 
     #[test]

@@ -155,6 +155,8 @@ impl OpenLibraryApp {
         if changed.settings {
             self.save_settings();
             self.rebuild_tree();
+        } else if changed.open {
+            self.save_soon();
         }
         if changed.shown {
             self.models.dirty = true;

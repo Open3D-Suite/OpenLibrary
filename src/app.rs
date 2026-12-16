@@ -15,7 +15,7 @@ pub(crate) use gallery::{Grid, heart, picture};
 use crate::favorites::{self, TabView};
 use crate::foldertree::{self, SideTree};
 use crate::kit;
-use crate::library::{Asset, LibraryIndex, hidden_folders, norm_key};
+use crate::library::{Asset, LibraryIndex, hidden_folders};
 use crate::max_session::MaxSession;
 use crate::maxfile::EngineCache;
 use crate::missing::CheckCache;
@@ -31,7 +31,7 @@ use crate::ui_catalog::CatalogWindow;
 use crate::ui_leftovers::LeftoversWindow;
 use crate::ui_missing::MissingWindow;
 use crate::ui_settings::{Page, SettingsWindow};
-use crate::ui_surfaces::{SurfacePanel, Tools};
+use crate::ui_surfaces::{Places, SurfacePanel, Tools};
 use eframe::egui::{self, Color32, TextureHandle, TextureOptions};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -283,6 +283,10 @@ impl OpenLibraryApp {
     /// Sets a value of the settings, which are saved a little later.
     fn set(&mut self, key: &str, value: impl Into<Value>) {
         self.settings.data.insert(key.into(), value.into());
+        self.save_soon();
+    }
+
+    fn save_soon(&mut self) {
         self.save_at.get_or_insert_with(|| Instant::now() + Duration::from_millis(800));
     }
 
@@ -336,10 +340,10 @@ impl OpenLibraryApp {
         let view = favorites::tab_view(self.settings.libraries().get(tab));
         let kind = self.kind_of(tab).to_string();
         if kind != "models" {
-            let panel = self
-                .kept_surfaces
-                .remove(&tab)
-                .unwrap_or_else(|| SurfacePanel::new(&kind, view, (&roots, &self.measures_dirs()), &self.data_dir, self.lang, self.wake.clone()));
+            let panel = self.kept_surfaces.remove(&tab).unwrap_or_else(|| {
+                let places = Places { roots, measures: self.measures_dirs(), skip: self.settings.tab_skip(tab) };
+                SurfacePanel::new(&kind, (SideTree::new(&self.settings, tab), view), places, &self.data_dir, self.lang, self.wake.clone())
+            });
             self.surfaces = Some(panel);
             return;
         }
@@ -348,7 +352,7 @@ impl OpenLibraryApp {
             self.models.dirty = true;
             return;
         }
-        self.models = ModelsTab { side: SideTree { favorites: view.opens_favorites, ..SideTree::default() }, dirty: true, ..ModelsTab::default() };
+        self.models = ModelsTab { side: SideTree::new(&self.settings, tab), dirty: true, ..ModelsTab::default() };
         if !roots.is_empty() {
             self.scan(true);
         }
@@ -361,13 +365,14 @@ impl OpenLibraryApp {
         }
         let roots = self.settings.library_paths(self.tab);
         let cache = self.data_dir.join("library").join(crate::library::cache_name(&roots));
-        let known = self.models.index.clone();
+        let (known, skip) = (self.models.index.clone(), self.settings.tab_skip(self.tab));
         let (send, receive) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let (stop, wake) = (cancel.clone(), self.wake.clone());
         std::thread::spawn(move || {
             let fresh = known.is_none();
             let mut index = known.unwrap_or_else(|| LibraryIndex::new(&roots));
+            index.skip = skip;
             if fresh && index.load(&cache) && send.send(Snapshot::Index { index: index.clone(), done: false }).is_ok() {
                 wake();
             }
@@ -406,9 +411,6 @@ impl OpenLibraryApp {
         }
         self.models.progress = progress.or(self.models.progress);
         let Some((index, done)) = latest else { return };
-        if self.models.side.expanded.is_empty() {
-            self.models.side.expanded.extend(index.roots.iter().map(|r| norm_key(r)));
-        }
         self.models.index = Some(index);
         if done {
             self.models.scan = None;
@@ -457,12 +459,12 @@ impl OpenLibraryApp {
         favorites::tab_view(self.settings.libraries().get(self.tab))
     }
 
-    fn favorite_key(&self, key: &str) -> String {
+    fn favorite_key(&self, key: &str) -> favorites::Key {
         favorites::model_key(self.models.index.as_ref().map_or(&[], |i| i.roots.as_slice()), key)
     }
 
     fn toggle_favorites(&mut self, keys: &[String]) {
-        let keys: Vec<String> = keys.iter().map(|k| self.favorite_key(k)).collect();
+        let keys: Vec<favorites::Key> = keys.iter().map(|k| self.favorite_key(k)).collect();
         favorites::toggle(&mut self.settings, &keys);
         self.save_settings();
         self.models.dirty = true;
@@ -470,7 +472,7 @@ impl OpenLibraryApp {
 
     /// Works out again what is hidden, and the rows of the tree.
     fn rebuild_tree(&mut self) {
-        let (names, paths) = self.settings.hidden();
+        let (names, paths) = self.settings.hidden_in(self.tab);
         let Some(index) = &self.models.index else { return };
         self.models.hidden = hidden_folders(&index.folders, &index.roots, &names, &paths);
         let rows = index.rows().iter().filter(|r| !self.models.hidden.contains(&r.folder));

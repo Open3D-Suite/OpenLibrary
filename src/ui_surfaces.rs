@@ -93,7 +93,7 @@ impl Surface {
         }
     }
 
-    fn favorite_key(&self, roots: &[PathBuf]) -> String {
+    fn favorite_key(&self, roots: &[PathBuf]) -> favorites::Key {
         favorites::surface_key(roots, &self.key(), self.folder(), self.name())
     }
 
@@ -111,7 +111,7 @@ pub struct Card {
     item: Surface,
     key: String,
     folder: String,
-    favorite: String,
+    favorite: favorites::Key,
     /// Where the words of a search are looked for.
     hay: String,
 }
@@ -160,12 +160,21 @@ pub struct Tools<'a> {
     pub info: bool,
 }
 
+/// Where a tab looks.
+#[derive(Clone, Default)]
+pub struct Places {
+    pub roots: Vec<PathBuf>,
+    /// Where the sizes written down are.
+    pub measures: Vec<PathBuf>,
+    /// The folders hidden in the tab, which are not read.
+    pub skip: HashSet<String>,
+}
+
 pub struct SurfacePanel {
     pub kind: String,
     lang: Language,
     wake: Wake,
-    roots: Vec<PathBuf>,
-    measures: Vec<PathBuf>,
+    places: Places,
     task: Task<Event>,
     scanning: bool,
     seen: usize,
@@ -236,12 +245,13 @@ fn ratio_text(aspect: Aspect, ratio: f64) -> String {
 }
 
 /// Reads the folders on a thread: those the cache knows and did not change are not listed again when `incremental`.
-fn read(kind: &str, (roots, measures): (&[PathBuf], &[PathBuf]), data_dir: &Path, incremental: bool, wake: Wake) -> Task<Event> {
-    let cache = data_dir.join("library").join(format!("surf_{}", crate::library::cache_name(roots)));
-    let mut index = SurfaceIndex::new(roots, measures);
+fn read(kind: &str, places: &Places, data_dir: &Path, incremental: bool, wake: Wake) -> Task<Event> {
+    let cache = data_dir.join("library").join(format!("surf_{}", crate::library::cache_name(&places.roots)));
+    let mut index = SurfaceIndex::new(&places.roots, &places.measures);
+    index.skip.clone_from(&places.skip);
     let kind = kind.to_string();
     Task::start(wake, move |link| {
-        if incremental && index.load(&cache) {
+        if incremental && (index.load(&cache) || cache.parent().is_some_and(|dir| index.load_from_others(dir))) {
             link.send(Event::View(read_view(&kind, &index)));
         }
         if index.scan(&|| link.cancelled(), &mut |n| link.send(Event::Seen(n))) {
@@ -260,21 +270,20 @@ fn read(kind: &str, (roots, measures): (&[PathBuf], &[PathBuf]), data_dir: &Path
 }
 
 impl SurfacePanel {
-    pub fn new(kind: &str, tab: TabView, (roots, measures): (&[PathBuf], &[PathBuf]), data_dir: &Path, lang: Language, wake: Wake) -> Self {
-        let task = read(kind, (roots, measures), data_dir, true, wake.clone());
+    pub fn new(kind: &str, (side, tab): (SideTree, TabView), places: Places, data_dir: &Path, lang: Language, wake: Wake) -> Self {
+        let task = read(kind, &places, data_dir, true, wake.clone());
         Self {
             kind: kind.to_string(),
             lang,
             loader: ThumbLoader::new(data_dir.join("thumbs"), 4, wake.clone()),
             wake,
-            roots: roots.to_vec(),
-            measures: measures.to_vec(),
+            places,
             task,
             scanning: true,
             seen: 0,
             view: None,
             hidden: HashSet::new(),
-            side: SideTree { expanded: roots.iter().map(|r| norm_key(r)).collect(), favorites: tab.opens_favorites, ..SideTree::default() },
+            side,
             tab,
             favorite_count: 0,
             search: String::new(),
@@ -313,7 +322,7 @@ impl SurfacePanel {
 
     /// Looks for changes in the folders, or reads them all again.
     pub fn rescan(&mut self, incremental: bool, data_dir: &Path) {
-        self.task = read(&self.kind, (&self.roots, &self.measures), data_dir, incremental, self.wake.clone());
+        self.task = read(&self.kind, &self.places, data_dir, incremental, self.wake.clone());
         (self.scanning, self.seen) = (true, 0);
     }
 
@@ -367,7 +376,7 @@ impl SurfacePanel {
         };
         let wanted = |card: &Card| match &card.item {
             Surface::Material(m) => {
-                (!self.only_libraries || m.is_library()) && (!self.only_sized || prefs::known_size(settings, &self.roots, m).is_some())
+                (!self.only_libraries || m.is_library()) && (!self.only_sized || prefs::known_size(settings, &self.places.roots, m).is_some())
             }
             _ => true,
         };
@@ -415,7 +424,7 @@ impl SurfacePanel {
         if material.is_library() {
             return None;
         }
-        prefs::shape(prefs::known_size(settings, &self.roots, material), self.pixels(material))
+        prefs::shape(prefs::known_size(settings, &self.places.roots, material), self.pixels(material))
     }
 
     // ---- sending to 3ds Max -------------------------------------------------------------------------------
@@ -457,12 +466,12 @@ impl SurfacePanel {
                     .iter()
                     .filter_map(|i| if let Surface::Material(m) = i { Some(m) } else { None })
                     .filter(|m| !m.is_library())
-                    .map(|m| prefs::material_args(settings, &self.roots, m, self.pixels(m)))
+                    .map(|m| prefs::material_args(settings, &self.places.roots, m, self.pixels(m)))
                     .collect();
                 ("apply_materials", prefs::apply_materials(settings, list))
             }
             Surface::Material(m) => {
-                let material = prefs::material_args(settings, &self.roots, m, self.pixels(m));
+                let material = prefs::material_args(settings, &self.places.roots, m, self.pixels(m));
                 let reply = tools.max.request(&info, "check_drop", json!({"target": target, "names": [m.name]}), self.wake.clone());
                 *tools.notice = Some(fill(self.t(Text::Sending), &[("name", &m.name)]));
                 self.sent.extend(reply.map(|reply| Sent { reply, kind: SentKind::Check { info, material } }));
@@ -605,6 +614,8 @@ impl SurfacePanel {
         if changed.settings {
             self.save_settings(tools);
             self.settings_changed(tools.settings);
+        } else if changed.open {
+            self.save_settings(tools);
         }
         if changed.shown {
             self.dirty = true;
@@ -616,16 +627,17 @@ impl SurfacePanel {
     /// Works out again what is hidden, the rows of the tree and what is shown.
     pub fn settings_changed(&mut self, settings: &Settings) {
         self.dirty = true;
+        self.places.skip = settings.tab_skip(self.side.tab);
         let Some(view) = &self.view else { return };
-        let (names, paths) = settings.hidden();
-        self.hidden = hidden_folders(&view.folders, &self.roots, &names, &paths);
+        let (names, paths) = settings.hidden_in(self.side.tab);
+        self.hidden = hidden_folders(&view.folders, &self.places.roots, &names, &paths);
         let items = view.items.iter().map(|c| c.folder.as_str()).filter(|f| !self.hidden.contains(*f));
         self.total = items.clone().count();
-        let totals = foldertree::totals(&self.roots, items);
+        let totals = foldertree::totals(&self.places.roots, items);
         // a folder per material does not help to find one: only those with two or more are shown
         let least = if self.kind == "materials" { 2 } else { 1 };
         let folders: Vec<PathBuf> = view.folders.iter().filter(|f| totals.get(&norm_key(f)).is_some_and(|n| *n >= least)).cloned().collect();
-        self.side.folders = foldertree::rows(&self.roots, &folders, &self.hidden);
+        self.side.folders = foldertree::rows(&self.places.roots, &folders, &self.hidden);
         for folder in &mut self.side.folders {
             folder.count = Some(totals.get(&folder.key).copied().unwrap_or(0));
         }
@@ -651,7 +663,7 @@ impl SurfacePanel {
         std::mem::take(&mut self.look)
     }
 
-    fn toggle(&mut self, keys: &[String], tools: &mut Tools<'_>) {
+    fn toggle(&mut self, keys: &[favorites::Key], tools: &mut Tools<'_>) {
         favorites::toggle(tools.settings, keys);
         self.save_settings(tools);
         self.dirty = true;
@@ -821,7 +833,7 @@ impl SurfacePanel {
 
     fn one_options(&mut self, ui: &mut egui::Ui, material: &Material, tools: &mut Tools<'_>) {
         let aspect = self.shape(tools.settings, material).map(|(a, _)| a);
-        let mut mapping = prefs::mapping_of(tools.settings, &self.roots, material, aspect);
+        let mut mapping = prefs::mapping_of(tools.settings, &self.places.roots, material, aspect);
         let square = aspect.is_none_or(|a| a == Aspect::Square);
         let list: Vec<(Mapping, &str)> = Mapping::ALL
             .into_iter()
@@ -831,27 +843,27 @@ impl SurfacePanel {
         let changed = ui.scope(|ui| kit::combo(ui, "material-mapping", &list, &mut mapping));
         changed.response.on_hover_text(self.t(Text::TipMapping));
         if changed.inner {
-            prefs::remember(tools.settings, prefs::MAPPINGS, &self.roots, material, Some(mapping.key().into()));
+            prefs::remember(tools.settings, prefs::MAPPINGS, &self.places.roots, material, Some(mapping.key().into()));
             self.save_settings(tools);
         }
-        let mut size = prefs::size_of(tools.settings, &self.roots, material);
+        let mut size = prefs::size_of(tools.settings, &self.places.roots, material);
         let (changed, ended) = size_fields(ui, &mut size, mapping.axes());
         if changed {
             let same = material.size.is_some_and(|(w, h)| size == [w, h, h]);
             let value = (!same).then(|| json!(size.map(|v| (v * 100.0).round() / 100.0)));
-            prefs::remember(tools.settings, prefs::SIZES, &self.roots, material, value);
+            prefs::remember(tools.settings, prefs::SIZES, &self.places.roots, material, value);
         }
         if ended {
             self.save_settings(tools);
         }
-        let saved = prefs::saved_size(tools.settings, &self.roots, material).is_some();
+        let saved = prefs::saved_size(tools.settings, &self.places.roots, material).is_some();
         if saved && kit::icon_button(ui, "refresh", self.t(Text::SizeForget), false).clicked() {
             self.forget_size(material, tools);
         }
     }
 
     fn forget_size(&self, material: &Material, tools: &mut Tools<'_>) {
-        prefs::remember(tools.settings, prefs::SIZES, &self.roots, material, None);
+        prefs::remember(tools.settings, prefs::SIZES, &self.places.roots, material, None);
         self.save_settings(tools);
     }
 
@@ -930,8 +942,8 @@ impl SurfacePanel {
 
     fn material_detail(&self, ui: &mut egui::Ui, material: &Material, settings: &Settings) {
         kit::caption(ui, self.t(Text::CapSize));
-        let saved = prefs::saved_size(settings, &self.roots, material).is_some();
-        match prefs::known_size(settings, &self.roots, material) {
+        let saved = prefs::saved_size(settings, &self.places.roots, material).is_some();
+        match prefs::known_size(settings, &self.places.roots, material) {
             Some(size) => {
                 ui.label(format!("X {} · Y {} · Z {} cm", trim(size[0]), trim(size[1]), trim(size[2])));
                 ui.label(egui::RichText::new(self.t(if saved { Text::SizeSaved } else { Text::SizeFromName })).small().weak());
@@ -949,7 +961,7 @@ impl SurfacePanel {
             });
             ui.label(egui::RichText::new(format!("{text} · {}", ratio_text(aspect, ratio))).weak());
         }
-        let mapping = prefs::mapping_of(settings, &self.roots, material, shape.map(|(a, _)| a));
+        let mapping = prefs::mapping_of(settings, &self.places.roots, material, shape.map(|(a, _)| a));
         ui.label(egui::RichText::new(format!("{}: {}", self.t(Text::OptMapping), mapping_text(mapping, self.lang))).weak());
         let resolutions: Vec<String> = material.maps.keys().filter(|r| **r > 0).map(|r| format!("{r}K")).collect();
         if !resolutions.is_empty() {
@@ -983,9 +995,9 @@ impl SurfacePanel {
             if let Surface::Material(other) = &card.item
                 && !other.is_library()
                 && norm_key(&other.folder) == folder
-                && prefs::known_size(tools.settings, &self.roots, other).is_none()
+                && prefs::known_size(tools.settings, &self.places.roots, other).is_none()
             {
-                prefs::remember(tools.settings, prefs::SIZES, &self.roots, other, Some(json!(size)));
+                prefs::remember(tools.settings, prefs::SIZES, &self.places.roots, other, Some(json!(size)));
                 count += 1;
             }
         }
@@ -994,8 +1006,8 @@ impl SurfacePanel {
     }
 
     fn gallery(&mut self, ui: &mut egui::Ui, tools: &mut Tools<'_>) {
-        if self.roots.is_empty() || self.shown.is_empty() {
-            let text = if self.roots.is_empty() {
+        if self.places.roots.is_empty() || self.shown.is_empty() {
+            let text = if self.places.roots.is_empty() {
                 self.t(Text::NoFolders).to_string()
             } else if self.scanning && self.view.is_none() {
                 self.t(Text::Scanning).to_string()
@@ -1051,7 +1063,7 @@ impl SurfacePanel {
     fn menu(&mut self, ui: &mut egui::Ui, card: &Card, tools: &mut Tools<'_>) {
         ui.set_min_width(260.0);
         let items = self.selection();
-        let keys: Vec<String> = self.shown.iter().filter(|c| self.selected.contains(&c.key)).map(|c| c.favorite.clone()).collect();
+        let keys: Vec<favorites::Key> = self.shown.iter().filter(|c| self.selected.contains(&c.key)).map(|c| c.favorite.clone()).collect();
         let all = keys.iter().all(|k| favorites::is_favorite(tools.settings, k));
         if ui.button(self.t(if all { Text::FavoriteRemove } else { Text::FavoriteAdd })).clicked() {
             self.toggle(&keys, tools);
@@ -1073,11 +1085,11 @@ impl SurfacePanel {
         }
         ui.separator();
         if let Some(material) = self.one_material() {
-            if prefs::saved_size(tools.settings, &self.roots, &material).is_some() && ui.button(self.t(Text::SizeForget)).clicked() {
+            if prefs::saved_size(tools.settings, &self.places.roots, &material).is_some() && ui.button(self.t(Text::SizeForget)).clicked() {
                 self.forget_size(&material, tools);
             }
             if ui.button(self.t(Text::SizeToFolder)).clicked() {
-                let size = prefs::size_of(tools.settings, &self.roots, &material);
+                let size = prefs::size_of(tools.settings, &self.places.roots, &material);
                 self.size_to_folder(&material, size, tools);
             }
             ui.separator();
@@ -1178,7 +1190,7 @@ impl SurfacePanel {
         let folder = file_name(item.folder());
         match item {
             Surface::Material(m) if m.is_library() => self.t(Text::CapLibrary).to_string(),
-            Surface::Material(m) => match prefs::known_size(settings, &self.roots, m) {
+            Surface::Material(m) => match prefs::known_size(settings, &self.places.roots, m) {
                 Some(size) => format!("{} · {folder}", size_text(size)),
                 None => folder,
             },

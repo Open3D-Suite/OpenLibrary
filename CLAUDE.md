@@ -114,12 +114,19 @@ Update it in the same commit as a change that makes it old.
   library, or converted.
 - `src/surfaces.rs`: materials and textures: `parse_name` (channel, resolution), `real_size`, `build_materials`,
   `build_textures`, and `SurfaceIndex` with its cache (`surf_*.json`), which also keeps the pixels of the colour maps.
+  A tab without a cache takes what those of others know of its folders (`load_from_others`).
 - `src/interiors.rs`: the wParallax and ShadersBOX rooms (`build_interiors`).
 - `src/surface_prefs.rs`: the size and the mapping remembered of each material (keys relative to the root folder,
-  `stored_key`), the options of those tabs, and the arguments of the bridge's commands.
+  `stored_key`, a `favorites::Key`: one written with the root above or inside is found too, as the folders of a tab may
+  change), the options of those tabs, and the arguments of the bridge's commands.
 - `src/ui_surfaces.rs`: `SurfacePanel`, the tabs of materials, textures and interiors; a drop asks `check_drop` first.
 - `src/foldertree.rs`: the tree of folders: `SideTree` (the tabs, with favourites, counts, icons and its menu) and
-  `show` (the catalogue).
+  `show` (the catalogue). The folders left open are kept by tab in `tree_open` of the settings (the first
+  time only the root of a tab that has one is open).
+- `src/folder_picks.rs`: the ticks under each folder of a tab in the settings. They write `hidden` of the tab
+  (`settings::HIDDEN`, whole paths; `hidden_folders` is of every tab): `tab_skip` gives them to the indexes (`skip`),
+  which do not read them but keep what they knew, and `hidden_in` to what is drawn. `adopt`: a folder that takes the
+  place of some inside it hides the rest.
 - `src/settings/workspace.rs`: the team's workspace: the `SHARED` keys go to `workspace.json` too, mixed on saving
   with what others wrote (`ENTRIES`, entry by entry); a file that cannot be read is never written over. The format
   is the Python version's, and both may use one folder. The window looks at the file's date on a thread.

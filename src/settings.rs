@@ -7,7 +7,9 @@
 
 pub mod workspace;
 
+use crate::library::{is_under, norm_key};
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -73,6 +75,11 @@ fn merge(mut base: Map<String, Value>, data: Map<String, Value>) -> Map<String, 
     base
 }
 
+/// The folders of a tab that are not shown in it, nor read.
+pub const HIDDEN: &str = "hidden";
+/// The folders left open in the tree of each tab, by its name. Of this computer.
+const TREE_OPEN: &str = "tree_open";
+
 /// Tabs from any version of the file: the old `[{"name", "path"}]` becomes folders of a models tab.
 pub fn migrate_libraries(libraries: Option<&Value>) -> Value {
     let default = || defaults().remove("libraries").unwrap_or(Value::Array(Vec::new()));
@@ -96,6 +103,10 @@ pub fn migrate_libraries(libraries: Option<&Value>) -> Value {
                 if let Some(flag) = lib.get(key).and_then(Value::as_bool) {
                     entry.insert(key.into(), flag.into());
                 }
+            }
+            let hidden: Vec<Value> = lib.get(HIDDEN).and_then(Value::as_array).into_iter().flatten().filter(|v| v.is_string()).cloned().collect();
+            if !hidden.is_empty() {
+                entry.insert(HIDDEN.into(), Value::Array(hidden));
             }
             out.push(entry);
         } else if let Some(path) = lib.get("path").filter(|p| p.as_str().is_some_and(|s| !s.is_empty())) {
@@ -240,6 +251,72 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    /// The folders of a tab that are not shown in it.
+    pub fn tab_hidden(&self, index: usize) -> Vec<PathBuf> {
+        let list = self.libraries().get(index).and_then(|l| l.get(HIDDEN)).and_then(Value::as_array);
+        list.into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from).collect()
+    }
+
+    /// The same, as they are compared.
+    pub fn tab_skip(&self, index: usize) -> HashSet<String> {
+        self.tab_hidden(index).iter().map(|p| norm_key(p)).collect()
+    }
+
+    /// What a tab does not show: the names of every tab, and the folders of every tab and of this one.
+    pub fn hidden_in(&self, index: usize) -> (Vec<String>, Vec<PathBuf>) {
+        let (names, mut paths) = self.hidden();
+        paths.extend(self.tab_hidden(index));
+        (names, paths)
+    }
+
+    /// Hides a folder in a tab, or shows it again.
+    pub fn set_tab_hidden(&mut self, index: usize, path: &Path, hide: bool) {
+        let mut list = self.tab_hidden(index);
+        list.retain(|p| norm_key(p) != norm_key(path));
+        if hide {
+            list.push(path.to_path_buf());
+        }
+        let Some(tab) = self.data.get_mut("libraries").and_then(|l| l.get_mut(index)).and_then(Value::as_object_mut) else { return };
+        if list.is_empty() {
+            tab.remove(HIDDEN);
+        } else {
+            tab.insert(HIDDEN.into(), list.iter().map(|p| Value::from(p.display().to_string())).collect());
+        }
+    }
+
+    fn tab_name(&self, index: usize) -> &str {
+        self.libraries().get(index).and_then(|l| l.get("name")).and_then(Value::as_str).unwrap_or_default()
+    }
+
+    /// The folders left open in the tree of a tab, or, the first time, those that open: the folder of a tab that has
+    /// only one, so that its folders are seen. The rest are closed.
+    pub fn tree_open(&self, index: usize) -> HashSet<String> {
+        let roots: HashSet<String> = self.library_paths(index).iter().map(|r| norm_key(r)).collect();
+        let saved = self.data.get(TREE_OPEN).and_then(|t| t.get(self.tab_name(index))).and_then(Value::as_array);
+        if let Some(saved) = saved {
+            let open: HashSet<String> =
+                saved.iter().filter_map(Value::as_str).filter(|f| is_under(&roots, Path::new(f))).map(str::to_string).collect();
+            // with other folders in the tab since, it is the first time again
+            if saved.is_empty() || !open.is_empty() {
+                return open;
+            }
+        }
+        if roots.len() == 1 { roots } else { HashSet::new() }
+    }
+
+    pub fn set_tree_open(&mut self, index: usize, open: &HashSet<String>) {
+        let name = self.tab_name(index).to_string();
+        let mut open: Vec<&String> = open.iter().collect();
+        open.sort();
+        let all = self.data.entry(TREE_OPEN).or_insert_with(|| json!({}));
+        if !all.is_object() {
+            *all = json!({});
+        }
+        if let Some(all) = all.as_object_mut() {
+            all.insert(name, json!(open));
+        }
+    }
+
     /// The hidden folders of the tree: names (with wildcards) and paths.
     pub fn hidden(&self) -> (Vec<String>, Vec<PathBuf>) {
         let hidden = self.data.get("hidden_folders");
@@ -257,13 +334,6 @@ impl Settings {
     pub fn hide_name(&mut self, name: &str) {
         if !self.hidden().0.iter().any(|n| n.eq_ignore_ascii_case(name)) {
             self.hide("names", name);
-        }
-    }
-
-    /// Hides this folder in the tree.
-    pub fn hide_path(&mut self, path: &Path) {
-        if !self.hidden().1.iter().any(|p| p == path) {
-            self.hide("paths", &path.display().to_string());
         }
     }
 
@@ -286,6 +356,14 @@ impl Settings {
         }
         let paths: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
         self.data.insert("hidden_folders".into(), json!({"names": names, "paths": paths}));
+    }
+
+    /// Shows everything in a tab again: the names and folders of every tab, and its own.
+    pub fn show_all_hidden(&mut self, index: usize) {
+        self.show_hidden(None, None);
+        if let Some(tab) = self.data.get_mut("libraries").and_then(|l| l.get_mut(index)).and_then(Value::as_object_mut) {
+            tab.remove(HIDDEN);
+        }
     }
 
     fn hide(&mut self, list: &str, value: &str) {
@@ -325,6 +403,39 @@ mod tests {
         settings.hide_name("z-maps");
         settings.hide_name("Z-Maps");
         assert_eq!(settings.hidden().0.iter().filter(|n| n.eq_ignore_ascii_case("z-maps")).count(), 1);
+    }
+
+    #[test]
+    fn a_tab_hides_its_own_folders() {
+        let mut settings = Settings::load(Path::new("no-such-folder/settings.json"));
+        let tabs = json!([{"name": "A", "kind": "models", "paths": ["X:\\A"]}, {"name": "B", "kind": "models", "paths": ["X:\\A"], "hidden": ["X:\\A\\old", 3]}]);
+        settings.data.insert("libraries".into(), migrate_libraries(Some(&tabs)));
+        assert_eq!(settings.tab_hidden(1), [PathBuf::from("X:\\A\\old")]);
+        settings.set_tab_hidden(0, Path::new("X:\\A\\new"), true);
+        settings.set_tab_hidden(0, Path::new("x:\\a\\NEW"), true);
+        assert_eq!((settings.tab_hidden(0).len(), settings.tab_hidden(1).len()), (1, 1));
+        assert!(settings.tab_skip(0).contains("x:\\a\\new"));
+        settings.set_tab_hidden(0, Path::new("X:\\A\\new"), false);
+        assert!(settings.libraries()[0].get(HIDDEN).is_none());
+        settings.show_all_hidden(1);
+        assert_eq!(settings.hidden_in(1), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn the_tree_opens_as_it_was_left() {
+        let mut settings = Settings::load(Path::new("no-such-folder/settings.json"));
+        let tabs = |paths: Value| json!([{"name": "A", "kind": "models", "paths": paths}]);
+        settings.data.insert("libraries".into(), tabs(json!(["X:\\A"])));
+        assert_eq!(settings.tree_open(0), HashSet::from(["x:\\a".to_string()])); // one folder: its folders are seen
+        settings.set_tree_open(0, &HashSet::new());
+        assert!(settings.tree_open(0).is_empty());
+        let open = HashSet::from(["x:\\a".to_string(), "x:\\a\\b".to_string()]);
+        settings.set_tree_open(0, &open);
+        assert_eq!(settings.tree_open(0), open);
+        settings.data.insert("libraries".into(), tabs(json!(["X:\\C"]))); // other folders: the first time again
+        assert_eq!(settings.tree_open(0), HashSet::from(["x:\\c".to_string()]));
+        settings.data.insert("libraries".into(), tabs(json!(["X:\\C", "X:\\D"])));
+        assert!(settings.tree_open(0).is_empty());
     }
 
     struct Scratch(PathBuf);
