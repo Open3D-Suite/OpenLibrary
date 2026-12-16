@@ -43,6 +43,21 @@ def _button():
         print("OpenLibrary: %s" % said)
 
 
+def check_update():
+    """Called every few seconds by the server's timer: opens the app when it was updated and this bridge was not."""
+    from . import update
+
+    update.check(_app_exe(), _open_updated)
+
+
+def _open_updated():
+    """Opens the updated app; one that is already open has told about the bridge by itself."""
+    exe = _app_exe()
+    if exe is not None and _app_window(exe) is None:
+        print("OpenLibrary: the app was updated; it opens to update this bridge")
+        launch_app()
+
+
 def refresh_state():
     """Called by the callbacks of 3ds Max (olib_stateChanged)."""
     from . import server

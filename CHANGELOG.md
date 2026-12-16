@@ -6,6 +6,9 @@ What changed for users in each version of OpenLibrary, newest first.
 
 - **Your renderers, asked from the start.** The welcome has a third step with the renderers you work with. If you
   already had OpenLibrary, it asks you once when it opens, and then offers the new bridge if yours is old.
+- **OpenLibrary opens by itself after an update**, to offer the new bridge. The bridge in 3ds Max does it: some seconds
+  after the update if 3ds Max is open, or the next time you start it. Once for each update. It works from the update
+  after this one, because the bridge you have now does not know how to do it yet.
 - **What is yours is told where you choose it.** The renderers shown and the buttons of the Materials bar are each
   person's, also with a shared workspace: nobody changes them for the others.
 

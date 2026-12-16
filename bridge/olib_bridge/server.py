@@ -64,6 +64,15 @@ def refresh_state():
     _state.update(state)
 
 
+def _check_update():
+    from . import check_update
+
+    try:
+        check_update()
+    except Exception as error:  # noqa: BLE001 - a timer of 3ds Max: it must never stop
+        print("OpenLibrary: the app could not be opened after its update: %s" % error)
+
+
 def _info():
     state = dict(_state)
     state.update(
@@ -241,6 +250,7 @@ class _Server(QtNetwork.QTcpServer):
         # Callbacks of 3ds Max (olib_watchState) keep the state up to date; this is only a rare check.
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(refresh_state)
+        self.timer.timeout.connect(_check_update)
 
     def _accept(self):
         while self.hasPendingConnections():

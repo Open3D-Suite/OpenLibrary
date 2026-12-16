@@ -97,6 +97,9 @@ Update it in the same commit as a change that makes it old.
   "unknown error ... garbage collection" of long sessions. MAXScript's `undo on`, or no block, is fine; a merge is
   not undoable anyway. Materials, environment and new instances under `pymxs.undo` were checked with Ctrl+Z;
   `tests/test_ops.py` fails if a merge goes back into it),
+  `update.py` (from the server's timer, every 10 s: when the exe of `app.json` is newer than the installed bridge, at
+  two looks running, it opens the app, once for each version: `opened_for.txt` in the data folder; nothing in quiet
+  mode nor on a render node. An installer may not open the app: the suite's rule),
   `toolbar.py` (the button, written into the `.cuix` of 3ds Max beside OpenManager's, with a backup, and put back at each start while it is wanted: a 3ds Max that closes saves its interface, and one opened before the button was put saves it without it), `olib_core.ms` and `olib_materials.ms` (every global starts with `olib_`), `config.py` (decrypts the token). It lives beside the
   Python version's bridge (`scripts\OpenLibrary`, ports 47800-47809, prefix `olb_`) without touching it.
   `bridge/tests` run without 3ds Max, with stand-ins for pymxs and Qt.
