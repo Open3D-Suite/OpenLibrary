@@ -3,16 +3,21 @@
 //! the team's workspace and the language. Nothing changes until it is accepted, but the bridge.
 
 use crate::bridge_install::MaxTarget;
+use crate::folder_picks::{self, FolderPicks};
 use crate::kit::{self, Kind};
+use crate::library::{is_under, norm_key};
 use crate::max_session::MaxSession;
+use crate::maxfile::Engine;
 use crate::open3d_settings::{self, Language};
 use crate::settings::workspace::{self, WORKSPACE_FILE, WsState};
-use crate::settings::{KINDS, SHOW_MODES, Settings};
+use crate::settings::{HIDDEN, KINDS, SHOW_MODES, Settings};
+use crate::surface_prefs;
+use crate::surfaces::Res;
 use crate::task::Task;
 use crate::texts::{Text, fill};
 use eframe::egui;
 use serde_json::{Map, Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -32,6 +37,9 @@ pub struct SettingsWindow {
     /// The folder selected in the list of the tab, and in that of the textures.
     folder: Option<usize>,
     relink: Option<usize>,
+    /// The folders inside those of the tab, and the names hidden in every tab.
+    picks: FolderPicks,
+    hidden_names: Vec<String>,
     /// The folders asked for, and those that cannot be reached.
     looked: Vec<String>,
     looking: Option<Task<Vec<String>>>,
@@ -44,6 +52,9 @@ pub struct SettingsWindow {
     old_language: Option<Language>,
     targets: Vec<MaxTarget>,
     toolbar: bool,
+    /// The renderers whose models are shown, and the resolution materials go with.
+    engines: Vec<Engine>,
+    resolution: Res,
     remove: Option<MaxTarget>,
     /// The team's workspace would take the place of the person's tabs: asked first.
     ask_theirs: bool,
@@ -168,6 +179,15 @@ fn folder_buttons(ui: &mut egui::Ui, lang: Language, list: &mut Vec<String>, at:
     });
 }
 
+/// The folder just put in the list takes the place of those inside it, which are given back.
+fn take_place(list: &mut Vec<String>, at: usize) -> Vec<String> {
+    let Some(root) = list.get(at).cloned() else { return Vec::new() };
+    let key = std::collections::HashSet::from([norm_key(Path::new(&root))]);
+    let (inside, rest) = list.drain(..).enumerate().partition::<Vec<_>, _>(|(i, p)| *i != at && is_under(&key, Path::new(p)));
+    list.extend(rest.into_iter().map(|(_, p)| p));
+    inside.into_iter().map(|(_, p)| p).collect()
+}
+
 impl SettingsWindow {
     pub fn new(settings: &Settings, max: &MaxSession, lang: Language, page: Page, first: bool) -> Self {
         let targets = max.targets();
@@ -181,6 +201,8 @@ impl SettingsWindow {
             tab: settings.current_library(),
             folder: None,
             relink: None,
+            picks: FolderPicks::default(),
+            hidden_names: settings.hidden().0,
             looked: Vec::new(),
             looking: None,
             lost: Vec::new(),
@@ -192,6 +214,8 @@ impl SettingsWindow {
             old_language: language,
             toolbar: targets.iter().all(MaxTarget::toolbar),
             targets,
+            engines: settings.engines(),
+            resolution: surface_prefs::resolution(settings),
             remove: None,
             ask_theirs: false,
             status: String::new(),
@@ -212,6 +236,7 @@ impl SettingsWindow {
     /// The tabs of the window at the left, with what each shows; at the right, the folders of the one selected.
     fn tabs(&mut self, ui: &mut egui::Ui) {
         self.look_at_folders();
+        self.hide_the_rest(ui.ctx());
         let height = ui.available_height().max(340.0);
         let whole = egui::Rect::from_min_size(ui.cursor().min, egui::Vec2::new(ui.available_width(), height));
         let left = egui::Rect::from_min_size(whole.min, egui::Vec2::new(whole.width() * 0.42 - 10.0, height));
@@ -220,6 +245,18 @@ impl SettingsWindow {
         kit::inside(ui, right, |ui| self.tab_folders(ui));
         ui.painter().vline(left.right() + 10.0, whole.y_range(), egui::Stroke::new(1.0, kit::pal(ui).border));
         ui.allocate_rect(whole, egui::Sense::hover());
+    }
+
+    /// Hides, in the tab with a folder that took the place of some inside it, what the tab did not show before.
+    fn hide_the_rest(&mut self, ctx: &egui::Context) {
+        for adopted in self.picks.poll(ctx) {
+            // the tab may have been moved or removed meanwhile
+            if let Some(tab) = self.libraries.get_mut(adopted.tab).filter(|t| list_of(t, "paths").contains(&adopted.root)) {
+                let mut hidden = list_of(tab, HIDDEN);
+                hidden.extend(adopted.hide.iter().map(|p| p.display().to_string()));
+                tab.insert(HIDDEN.into(), json!(hidden));
+            }
+        }
     }
 
     fn tab_list(&mut self, ui: &mut egui::Ui) {
@@ -308,10 +345,12 @@ impl SettingsWindow {
         let title = fill(Text::SetFoldersOf.get(lang), &[("name", &text_of(tab, "name"))]);
         ui.label(egui::RichText::new(title).font(kit::strong(14.0)));
         ui.label(egui::RichText::new(Text::SetRowsHint.get(lang)).small().weak());
-        let mut list = list_of(tab, "paths");
-        let before = list.clone();
+        ui.label(egui::RichText::new(Text::SetPicksHint.get(lang)).small().weak());
+        let (mut list, mut hidden) = (list_of(tab, "paths"), list_of(tab, HIDDEN));
+        let before = (list.clone(), hidden.clone());
         let height = (ui.available_height() - 66.0).max(110.0);
         let lost = kit::pal(ui).warn;
+        let (picks, names) = (&mut self.picks, &self.hidden_names);
         list_box(ui, "settings-folders", height, |ui| {
             for (key, text) in [("tree_fav", Text::Favorites), ("tree_all", Text::AllFolders)] {
                 ui.horizontal(|ui| {
@@ -323,9 +362,17 @@ impl SettingsWindow {
             ui.separator();
             for (i, path) in list.iter().enumerate() {
                 let gone = self.lost.contains(path);
-                let note = if gone { "!" } else { "" };
-                if list_row(ui, self.folder == Some(i), path, note, gone.then_some(lost)) {
-                    self.folder = Some(i);
+                let note = if gone { "!".to_string() } else { folder_picks::hidden_note(path, &hidden, lang) };
+                let mut open = false;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    open = picks.arrow(ui, Path::new(path));
+                    if list_row(ui, self.folder == Some(i), path, &note, gone.then_some(lost)) {
+                        self.folder = Some(i);
+                    }
+                });
+                if open {
+                    picks.rows(ui, Path::new(path), &mut hidden, names, lang);
                 }
             }
         });
@@ -335,8 +382,19 @@ impl SettingsWindow {
         } else {
             ui.label(egui::RichText::new(Text::SetNothingDeleted.get(lang)).small().weak());
         }
-        if list != before {
+        if let Some(at) = list.iter().position(|p| !before.0.contains(p)) {
+            let (root, inside) = (list.get(at).cloned().unwrap_or_default(), take_place(&mut list, at));
+            self.folder = list.iter().position(|p| *p == root);
+            self.status.clear();
+            if !inside.is_empty() {
+                self.picks.adopt(self.tab, &root, &inside);
+                let name = Path::new(&root).file_name().map_or_else(|| root.clone(), |n| n.to_string_lossy().into_owned());
+                self.status = fill(Text::SetAdopted.get(lang), &[("name", &name), ("count", &inside.len())]);
+            }
+        }
+        if (&list, &hidden) != (&before.0, &before.1) {
             tab.insert("paths".into(), json!(list));
+            tab.insert(HIDDEN.into(), json!(hidden));
         }
     }
 
@@ -360,7 +418,7 @@ impl SettingsWindow {
     fn import(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         let t = |text: Text| text.get(lang);
-        let (map, relink) = (&mut self.import, &mut self.relink);
+        let (map, relink, resolution) = (&mut self.import, &mut self.relink, &mut self.resolution);
         // in two columns, so that it all fits without scrolling
         ui.columns(2, |columns| {
             let [left, right] = columns else { return };
@@ -408,6 +466,12 @@ impl SettingsWindow {
                 });
             });
             kit::group(right, t(Text::KindTextures), |ui| {
+                kit::field(ui, t(Text::ImpResolution), |ui| {
+                    let mut list = vec![(Res::Highest, t(Text::ResHighest)), (Res::Lowest, t(Text::ResLowest))];
+                    list.extend([(Res::K(8), "8K"), (Res::K(4), "4K"), (Res::K(2), "2K"), (Res::K(1), "1K")]);
+                    let combo = ui.scope(|ui| kit::combo(ui, "materials-resolution", &list, resolution));
+                    combo.response.on_hover_text(t(Text::TipResolution));
+                });
                 flag(ui, t(Text::ImpRelink), map, "relink_on_import", true);
                 ui.weak(t(Text::ImpDirs));
                 let mut list = list_of(map, "relink_dirs");
@@ -443,9 +507,31 @@ impl SettingsWindow {
         });
     }
 
+    /// The renderers whose models are shown.
+    fn engine_ticks(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
+        kit::group(ui, Text::MaxEngines.get(lang), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for engine in Engine::ALL {
+                    let name = crate::app::engine_name(engine, Text::MaxEnginesOther.get(lang));
+                    let mut on = self.engines.contains(&engine);
+                    let last = on && self.engines.len() == 1; // one is always left
+                    if ui.add_enabled(!last, egui::Checkbox::new(&mut on, name)).changed() {
+                        let ticked = |e: &Engine| if *e == engine { on } else { self.engines.contains(e) };
+                        self.engines = Engine::ALL.into_iter().filter(ticked).collect();
+                    }
+                    ui.add_space(10.0);
+                }
+            });
+            ui.weak(Text::MaxEnginesHint.get(lang));
+        });
+    }
+
     /// The bridge of each 3ds Max: what there is, and installing it or taking it out.
     fn max_page(&mut self, ui: &mut egui::Ui, max: &mut MaxSession) {
         let lang = self.lang;
+        self.engine_ticks(ui);
+        ui.add_space(6.0);
         ui.weak(self.t(Text::BridgeWhat));
         let mut action = None;
         kit::group(ui, "3ds Max", |ui| {
@@ -551,9 +637,19 @@ impl SettingsWindow {
                 return false;
             }
         }
+        for tab in &mut self.libraries {
+            let hidden = folder_picks::tidy(&list_of(tab, "paths"), &list_of(tab, HIDDEN));
+            if hidden.is_empty() {
+                tab.remove(HIDDEN);
+            } else {
+                tab.insert(HIDDEN.into(), json!(hidden));
+            }
+        }
         settings.data.insert("libraries".into(), Value::Array(self.libraries.iter().cloned().map(Value::Object).collect()));
         settings.data.insert("import".into(), Value::Object(self.import.clone()));
         settings.data.insert("preview".into(), Value::Object(self.preview.clone()));
+        settings.set_engines(&self.engines);
+        surface_prefs::set_resolution(settings, self.resolution);
         settings.data.insert("setup_done".into(), true.into());
         let saved = if moved { settings.set_workspace(new.as_deref(), theirs) } else { settings.save() };
         if let Err(error) = saved {
@@ -587,7 +683,10 @@ impl SettingsWindow {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.set_height(34.0);
-            if kit::sized_button(ui, Kind::Primary, None, self.t(Text::Accept), 110.0).clicked() && self.accept(settings) {
+            // what a new folder has to hide is being read: without it the tab would show everything
+            let ready = !self.picks.adopting();
+            let accept = ui.add_enabled_ui(ready, |ui| kit::sized_button(ui, Kind::Primary, None, self.t(Text::Accept), 110.0).clicked()).inner;
+            if accept && self.accept(settings) {
                 (answer.close, answer.saved) = (true, true);
                 if self.language != self.old_language
                     && let Some(dir) = open3d_settings::settings_dir()
@@ -644,5 +743,19 @@ impl SettingsWindow {
             self.bottom(ui, settings, &mut answer);
         });
         answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_replaces_those_inside_it() {
+        let mut list: Vec<String> = [r"B:\Tex\A", r"B:\Tex2", r"B:\Tex\B\C", r"b:\tex"].map(str::to_string).into();
+        assert_eq!(take_place(&mut list, 3), [r"B:\Tex\A", r"B:\Tex\B\C"]);
+        assert_eq!(list, [r"B:\Tex2", r"b:\tex"]);
+        assert!(take_place(&mut list, 0).is_empty());
+        assert_eq!(list.len(), 2);
     }
 }

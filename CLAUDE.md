@@ -45,11 +45,14 @@ Update it in the same commit as a change that makes it old.
 - `src/app/frame.rs` (header, status bar), `src/app/gallery.rs` (title, filters, cards, their menu),
   `src/app/inspector.rs` (the panel of the selected model), `src/app/merge.rs` (the menu after a drop, the questions,
   models one after another).
+- Renderers shown (`settings::ENGINES`, personal, ticked in *Settings › 3ds Max*): `of_engines` filters the cards and the
+  counts of the tree, `told_engines` gives the logos, and `sweep_engines` reads on a thread those not known yet.
 - `src/badges.rs`: what is drawn over the images: renderers, warning, maps, shape, the material ball.
 - `src/kit.rs`: the look (colours of both modes, fonts of Windows, icons) and the widgets: `button`, `chip`, `tab`...
 - `src/app/work.rs`: the window's batches (previews, model data) and what opens the two windows below.
 - `src/app/live.rs`: what is asked of an open 3ds Max: the preview of its selection, lost paths of the scene or of
-  `.max` files.
+  `.max` files (after which `missing::lacking` looks at what they still lack and `src/ui_leftovers.rs` asks which
+  types to remove from all of them: `Kind::Paths` of `work.rs`).
 - `src/ui_setup.rs`: the welcome of the first time (`olib_welcome_done`): workspace, bridge with its button, shortcuts.
   `src/shortcuts.rs`: the shortcuts, made by Windows' PowerShell with the paths in environment variables.
 - `src/ui_settings.rs`: the settings window (a draft until it is accepted, but the bridge). `src/quicklook.rs`: the
@@ -63,7 +66,9 @@ Update it in the same commit as a change that makes it old.
 - `src/platform.rs`: every call to Windows but one.
 - `src/maxfile.rs`: reads a `.max` without 3ds Max (compound file): its renderer (`detect_engine`), the viewport
   capture 3ds Max saved in it (`embedded_thumbnail`) and its external files (`read_assets`); `EngineCache`
-  keeps each file's renderer by date and size in `engines-2.json` of the data folder (scenes saved with "Compress on Save" have gzip streams: `unpacked`).
+  keeps each file's renderer by date and size in `engines-4.json` of the data folder (scenes saved with "Compress on Save" have gzip streams, `unpacked`, or zstd ones named `<name>_Compressed`, `opened`: 3ds Max 2026 writes the second).
+  The file's name changes when scenes are read in another way. Arnold is told only by its materials and lights: it is
+  the renderer of every new scene.
 - `src/library.rs`: the index of a library (`LibraryIndex`): assets by engine suffix (`split_engine_suffix`), their
   previews, a cache per set of roots (`cache_name`) and a scan that lists again only the folders whose date changed;
   `hidden_folders` for the folders not shown.
@@ -96,20 +101,45 @@ Update it in the same commit as a change that makes it old.
 - `src/maxbatch.rs`: jobs of a 3ds Max in the background (`3dsmaxbatch.exe`): `Job` is a function of
   `bridge/olib_batch.ms` and a line per file; `run` reads its log, gives up a file that stalls and goes on with the
   rest. It sets `OPENLIBRARY_BATCH`, with which an installed bridge does not start. `olib_batch.ms` travels in the
-  exe and is never installed in 3ds Max.
+  exe and is never installed in 3ds Max. A job that writes the person's `.max` (`GENTLE`, `olib_batchPaths`) is not
+  killed when it is cancelled: a `stop` file beside the log makes it end after the file it is at. Those that save
+  models (`SAVES`) run with `-i` and a copy of the person's `3dsMax.ini` with `WriteCompressed=1`. A script is checked
+  only by running it: `from` is a reserved word of MAXScript, for one, and a slip stops the whole file.
 - `src/modelstats.rs`: faces, vertices, displacement and animation of a model, kept in `model_stats.json`.
 - `src/missing.rs`: the external files a `.max` does not find (`externals`), and the job that changes or removes
-  their paths without opening it. `CheckCache` keeps what was found in `external_files.json`.
+  their paths without opening it. `leftovers` puts what is missing in several by type, those of `is_disposable`
+  (`.cube`, `.hdr`, checker) first. `CheckCache` keeps what was found in `external_files.json`. `maps_beside`: the
+  folders of maps of a pack left as it came, beside the folder of its `.max`; never out of the library.
 - `src/archives.rs`: opens a download with the 7-Zip, NanaZip or UnRAR installed, or the `tar` of Windows; its parts
-  (`volumes`). `src/surfaces.rs` also lists the HDRIs of an `hdri` tab (`build_hdris`: one card per name, `.hdr` before `.exr`, the picture of the same name as preview) and `src/hdrthumb.rs` makes a picture of a `.hdr` row by row (they may be 14000 pixels wide); `set_environment` (protocol 4) puts one as the environment. `src/catalog.rs`: the proposed share (`guess`: the `.max`, the maps of `MAP_EXTS`, nothing else), the names and the copy (`Plan`).
+  (`volumes`), and those inside it (`extract_inside`). `src/surfaces.rs` also lists the HDRIs of an `hdri` tab (`build_hdris`: one card per name, `.hdr` before `.exr`, the picture of the same name as preview) and `src/hdrthumb.rs` makes a picture of a `.hdr` row by row (they may be 14000 pixels wide); `set_environment` (protocol 4) puts one as the environment. `src/catalog.rs`: the proposed share (`guess`: the `.max`, the maps of `MAP_EXTS`, nothing else), the names and the copy (`Plan`; only what is in the app's own folder is moved, the rest is copied).
+- `src/pack.rs`: a download with several models (`is_pack`): `guess` pairs each `.max` with its picture, `libraries`
+  finds the maker's `.mat` of each renderer, `folder_name` follows the folders beside it, and `plan` gives a
+  `catalog::Plan` with the job of `olib_batchPack`. `origin` says how each version is had: as it came, with the
+  library, or converted.
 - `src/surfaces.rs`: materials and textures: `parse_name` (channel, resolution), `real_size`, `build_materials`,
   `build_textures`, and `SurfaceIndex` with its cache (`surf_*.json`), which also keeps the pixels of the colour maps.
+  A tab without a cache takes what those of others know of its folders (`load_from_others`).
 - `src/interiors.rs`: the wParallax and ShadersBOX rooms (`build_interiors`).
-- `src/surface_prefs.rs`: the size and the mapping remembered of each material (keys relative to the root folder,
-  `stored_key`), the options of those tabs, and the arguments of the bridge's commands.
+- `src/surface_prefs.rs`: the size remembered of each material (keys relative to the root folder,
+  `stored_key`, a `favorites::Key`: one written with the root above or inside is found too, as the folders of a tab may
+  change), the options of those tabs, and the arguments of the bridge's commands. `Laying` is the bar of Materials, the
+  same for every material: `mapping` gives `uv`, `uvw`, `realworld`, `triplanar` or `triplanar_real` (maps at their
+  real size inside a triplanar of scale 1: both scales at once would apply twice; also for a texture that is not
+  square). `surface_mapping`, the mapping by material of 0.1.7, is kept in the settings and not read.
+- `bridge/olib_bridge/olib_materials.ms`: `olib_pbrMaterial`. In Corona each map goes bitmap → randomizer → triplanar →
+  MultiMap (`olib_coronaChain`), nodes shared by all the maps through `MultiOutputChannelTexmapToTexmap`; in V-Ray the
+  randomizer is the `mapSource` of the bitmap or the triplanar, and a MultiSubTex goes after each map. `olib_fitUvw`
+  puts the modifier "OpenLibrary UVW"; with a triplanar its box shares the controller of the triplanar's size, so that
+  the viewport follows the material. The modifier gets a size before it is tied: a new one without it takes 1 when it is
+  first drawn, only in a 3ds Max with a window (`3dsmaxbatch` does not show it). Protocol 5 (`PROTOCOL_LAYING`).
 - `src/ui_surfaces.rs`: `SurfacePanel`, the tabs of materials, textures and interiors; a drop asks `check_drop` first.
 - `src/foldertree.rs`: the tree of folders: `SideTree` (the tabs, with favourites, counts, icons and its menu) and
-  `show` (the catalogue).
+  `show` (the catalogue). The folders left open are kept by tab in `tree_open` of the settings (the first
+  time only the root of a tab that has one is open).
+- `src/folder_picks.rs`: the ticks under each folder of a tab in the settings. They write `hidden` of the tab
+  (`settings::HIDDEN`, whole paths; `hidden_folders` is of every tab): `tab_skip` gives them to the indexes (`skip`),
+  which do not read them but keep what they knew, and `hidden_in` to what is drawn. `adopt`: a folder that takes the
+  place of some inside it hides the rest.
 - `src/settings/workspace.rs`: the team's workspace: the `SHARED` keys go to `workspace.json` too, mixed on saving
   with what others wrote (`ENTRIES`, entry by entry); a file that cannot be read is never written over. The format
   is the Python version's, and both may use one folder. The window looks at the file's date on a thread.

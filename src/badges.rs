@@ -21,7 +21,7 @@ fn logo_bytes(engine: Engine) -> Option<&'static [u8]> {
         Engine::Corona => Some(include_bytes!("../assets/engine_corona.png")),
         Engine::VRay => Some(include_bytes!("../assets/engine_vray.png")),
         Engine::FStorm => Some(include_bytes!("../assets/engine_fstorm.png")),
-        Engine::Other => None,
+        Engine::Arnold | Engine::Other => None,
     }
 }
 
@@ -56,7 +56,11 @@ pub fn engine(painter: &egui::Painter, rect: Rect, engine: Option<Engine>, faded
         }
         None => {
             painter.rect_stroke(rect, round, Stroke::new(1.0, Color32::from_black_alpha(45)), StrokeKind::Inside);
-            let text = if engine.is_some() { "?" } else { "…" };
+            let text = match engine {
+                Some(Engine::Arnold) => "A",
+                Some(_) => "?",
+                None => "…",
+            };
             let font = kit::strong(rect.height() * 0.58);
             painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, font, Color32::from_gray(0x7A));
         }

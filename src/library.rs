@@ -27,13 +27,14 @@ pub const IMAGE_EXTS: [&str; 7] = ["jpg", "jpeg", "png", "bmp", "tif", "tiff", "
 const SKIP_DIRS: [&str; 6] = ["_proxies", ".openlibrary", "$recycle.bin", "@eadir", "#recycle", "autobackup"];
 const PREVIEW_DIRS: [&str; 4] = ["previews", "preview", "_previews", "thumbs"];
 /// The engine suffixes of a file name, and the engine each one means.
-const SUFFIXES: [(&str, Engine); 6] = [
+const SUFFIXES: [(&str, Engine); 7] = [
     ("corona", Engine::Corona),
     ("cr", Engine::Corona),
     ("vray", Engine::VRay),
     ("v-ray", Engine::VRay),
     ("vr", Engine::VRay),
     ("fstorm", Engine::FStorm),
+    ("arnold", Engine::Arnold),
 ];
 const CACHE_VERSION: u32 = 1;
 
@@ -252,6 +253,27 @@ pub struct LibraryIndex {
     pub folders: Vec<PathBuf>,
     rows: Arc<Vec<Row>>,
     pub stats: ScanStats,
+    /// The folders not to read, as [`norm_key`] gives them: what was known of them is kept.
+    pub skip: HashSet<String>,
+}
+
+/// Whether a folder of this name is looked into.
+fn is_listed(name: &str) -> bool {
+    !name.starts_with('.') && !SKIP_DIRS.contains(&name.to_lowercase().as_str())
+}
+
+/// The folders in a folder, by name.
+pub fn subfolders(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut out: Vec<PathBuf> =
+        entries.filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && is_listed(&e.file_name().to_string_lossy())).map(|e| e.path()).collect();
+    out.sort_by_key(|p| norm_key(p));
+    out
+}
+
+/// Whether a folder is one of `keys`, as [`norm_key`] gives them, or is inside one.
+pub fn is_under(keys: &HashSet<String>, folder: &Path) -> bool {
+    !keys.is_empty() && folder.ancestors().any(|f| keys.contains(&norm_key(f)))
 }
 
 fn list_folder(folder: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<Asset>)> {
@@ -259,10 +281,7 @@ fn list_folder(folder: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<Asset>)> {
     let mut subdirs: Vec<PathBuf> = entries
         .iter()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().to_lowercase();
-            !name.starts_with('.') && !SKIP_DIRS.contains(&name.as_str())
-        })
+        .filter(|e| is_listed(&e.file_name().to_string_lossy()))
         .map(|e| e.path())
         .collect();
     subdirs.sort_by_key(|p| norm_key(p));
@@ -309,6 +328,9 @@ impl LibraryIndex {
                     break;
                 }
                 let key = norm_key(&folder);
+                if self.skip.contains(&key) {
+                    continue;
+                }
                 let Ok(meta) = fs::metadata(&folder) else { continue };
                 let mtime = mtime_of(&meta);
                 let record = match old.get(&key) {
@@ -333,6 +355,9 @@ impl LibraryIndex {
         if was_cancelled {
             self.records = old;
         } else {
+            if !self.skip.is_empty() {
+                new.extend(old.into_iter().filter(|(_, r)| is_under(&self.skip, &r.path)));
+            }
             self.records = new;
             self.rebuild();
         }
@@ -688,6 +713,24 @@ mod tests {
         let mut index = LibraryIndex::new(&[lib.0.join("Chairs"), lib.0.join("Buildings")]);
         index.scan(true, &never);
         assert_eq!(names(&index.assets_in(None, true)), ["Eames", "Tower", "Tulip"]);
+    }
+
+    #[test]
+    fn a_folder_hidden_in_the_tab_is_not_read() {
+        let lib = library("skip");
+        let chairs = lib.0.join("Chairs");
+        let mut index = LibraryIndex::new(std::slice::from_ref(&lib.0));
+        index.skip = HashSet::from([norm_key(&chairs)]);
+        index.scan(true, &never);
+        assert!(!index.folders.is_empty() && !index.folders.iter().any(|f| is_under(&index.skip, f)));
+        // what was known of it is kept, so that it comes back at once
+        index.skip.clear();
+        index.scan(true, &never);
+        let all = index.folders.len();
+        index.skip = HashSet::from([norm_key(&chairs)]);
+        index.scan(true, &never);
+        assert_eq!(index.folders.len(), all);
+        assert!(subfolders(&lib.0).contains(&chairs));
     }
 
     #[test]

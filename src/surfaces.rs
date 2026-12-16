@@ -6,7 +6,7 @@
 //! library. A TEXTURE is any image. The channel is told by the last word of a name; the real size, by the name of
 //! the material, of its folder or of a `.txt` beside it ("2.5x2.5 meters", "300x188cm", "_130cm").
 
-use crate::library::norm_key;
+use crate::library::{is_under, norm_key};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -980,6 +980,14 @@ fn load_measures(listing: &Listing, roots: &[PathBuf], dirs: &[PathBuf]) -> Meas
             let name = Some(name_of(root)).filter(|n| !n.is_empty()).unwrap_or_else(|| "raiz".to_string());
             add_measures(&mut out, &dir.join(format!("{name}.json")), root);
         }
+        // the tab may hold the folder above that of the maker the file is of
+        for file in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            let Some(maker) = name.to_lowercase().strip_suffix(".json").map(str::to_string) else { continue };
+            for folder in listing.keys().filter(|f| !roots.contains(f) && name_of(f).to_lowercase() == maker) {
+                add_measures(&mut out, &file.path(), folder);
+            }
+        }
     }
     out
 }
@@ -1009,6 +1017,8 @@ pub struct SurfaceIndex {
     pub dims: Dims,
     /// Where the sizes written down are, besides the library.
     pub measures_dirs: Vec<PathBuf>,
+    /// The folders not to read, as [`norm_key`] gives them: what was known of them is kept.
+    pub skip: HashSet<String>,
 }
 
 fn date(meta: &fs::Metadata) -> u64 {
@@ -1058,6 +1068,9 @@ impl SurfaceIndex {
             if cancelled() {
                 return false;
             }
+            if self.skip.contains(&norm_key(&folder)) {
+                continue;
+            }
             let Ok(meta) = fs::metadata(&folder) else { continue };
             let mtime = date(&meta);
             let listed = match self.listing.get(&folder) {
@@ -1074,7 +1087,7 @@ impl SurfaceIndex {
             }
         }
         for (folder, listed) in &self.listing {
-            if offline.iter().any(|r| folder.starts_with(r)) {
+            if offline.iter().any(|r| folder.starts_with(r)) || is_under(&self.skip, folder) {
                 new.insert(folder.clone(), listed.clone());
             }
         }
@@ -1135,6 +1148,22 @@ impl SurfaceIndex {
             }
             _ => false,
         }
+    }
+
+    /// Takes what the caches of other tabs, or of this one with other folders, know of these roots, so that only what
+    /// changed is read: on a server, reading every folder again takes minutes. Whether there was anything.
+    pub fn load_from_others(&mut self, dir: &Path) -> bool {
+        let roots: HashSet<String> = self.roots.iter().map(|r| norm_key(r)).collect();
+        for file in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            let Some(cache) = (name.starts_with("surf_") && name.ends_with(".json")).then(|| file.path()) else { continue };
+            let Some(cache) = fs::read(cache).ok().and_then(|b| serde_json::from_slice::<CacheFile>(&b).ok()) else { continue };
+            if cache.version == CACHE_VERSION {
+                self.listing.extend(cache.listing.into_iter().filter(|(folder, _)| is_under(&roots, folder) && !is_under(&self.skip, folder)));
+                self.dims.extend(cache.dims.into_iter().filter(|(file, _)| is_under(&roots, file)));
+            }
+        }
+        !self.listing.is_empty()
     }
 }
 
@@ -1413,11 +1442,24 @@ mod tests {
         assert_eq!((again.listing == index.listing, again.dims == index.dims), (true, true));
         assert!(!again.scan(&|| true, &mut |_| {}));
         assert_eq!(again.listing, index.listing);
+        // another tab, with the folder above
+        fs::rename(&cache, dir.join("surf_1.json")).unwrap();
+        let mut above = SurfaceIndex::new(std::slice::from_ref(&dir), &[]);
+        assert!(above.load_from_others(&dir));
+        assert_eq!((above.listing.len(), above.dims.len()), (index.listing.len(), index.dims.len()));
+        assert!(!SurfaceIndex::new(&[dir.join("Other")], &[]).load_from_others(&dir));
         // the folder of sizes, with a file per root
         fs::remove_file(dir.join("Vendor").join(MEASURES_FILE)).unwrap();
         fs::write(dir.join("Vendor.json"), r#"{"materiales": {"Brick A|brickA": [30, 60]}}"#).unwrap();
         let mut sized = SurfaceIndex::new(&[dir.join("Vendor")], std::slice::from_ref(&dir));
         sized.scan(&|| false, &mut |_| {});
         assert_eq!(sized.materials()[0].size, Some((30.0, 60.0)));
+        // the tab holds the folder above, and another of its folders is hidden in it
+        fs::create_dir_all(dir.join("Other")).unwrap();
+        let mut above = SurfaceIndex::new(std::slice::from_ref(&dir), std::slice::from_ref(&dir));
+        above.skip = HashSet::from([norm_key(&dir.join("Other"))]);
+        above.scan(&|| false, &mut |_| {});
+        assert_eq!(above.materials()[0].size, Some((30.0, 60.0)));
+        assert!(!above.listing.contains_key(&dir.join("Other")));
     }
 }

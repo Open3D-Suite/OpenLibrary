@@ -2,7 +2,7 @@
 //! The external files a `.max` does not find, and changing or removing their paths inside it. The `.max` is not
 //! opened: a 3ds Max in the background writes again its table of external files (`olib_batchPaths`).
 
-use crate::library::{IMAGE_EXTS, norm_key};
+use crate::library::{IMAGE_EXTS, MAX_EXT, norm_key};
 use crate::maxbatch::Job;
 use crate::maxfile;
 use serde::{Deserialize, Serialize};
@@ -68,6 +68,57 @@ fn files_under(folder: &Path) -> HashMap<String, PathBuf> {
     out
 }
 
+/// The folder of maps of a pack left as it came, which is not under that of its `.max` but beside it, or beside one of
+/// the two folders above (`VOL.100\V100_VRay\V100\*.max` and `VOL.100\V100_Maps`). A folder with `.max` of its own
+/// ends the search: its maps are of those, and a name like `wood.jpg` is in many.
+pub fn maps_beside(base: &Path, roots: &[PathBuf]) -> Vec<PathBuf> {
+    // nothing is looked at out of the person's libraries, nor above the root of one
+    let mut inside = base.to_path_buf();
+    let roots: Vec<String> = roots.iter().map(|r| norm_key(r)).collect();
+    let Some(root) = std::iter::from_fn(|| inside.pop().then(|| norm_key(&inside))).find(|p| roots.contains(p)) else { return Vec::new() };
+    let mut child = base.to_path_buf();
+    for _ in 0..3 {
+        if norm_key(&child) == root {
+            break;
+        }
+        let Some(parent) = child.parent().map(Path::to_path_buf) else { break };
+        let mut maps = Vec::new();
+        for entry in std::fs::read_dir(&parent).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            if !is_dir && extension(&name) == MAX_EXT {
+                return Vec::new();
+            }
+            if is_dir && entry.path() != child && names_maps(&name) {
+                maps.push(entry.path());
+            }
+        }
+        if !maps.is_empty() {
+            maps.sort();
+            return maps;
+        }
+        child = parent;
+    }
+    Vec::new()
+}
+
+/// Whether a folder is called maps or textures (`MT_PM_V100_Maps`); one of materials or images may be anything.
+fn names_maps(name: &str) -> bool {
+    let words = ["map", "maps", "texture", "textures", "texturas", "tex"];
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| words.contains(&w))
+}
+
+/// What is looked at for the files of a model: its folder, and the maps beside it.
+fn files_around(base: &Path, roots: &[PathBuf]) -> HashMap<String, PathBuf> {
+    let mut out = files_under(base);
+    for folder in maps_beside(base, roots) {
+        for (name, path) in files_under(&folder) {
+            out.entry(name).or_insert(path);
+        }
+    }
+    out
+}
+
 /// The computer of a network path (two slashes, then its name), in lower case; `None` for any other path. What is not
 /// a plain server (`?`, `.`, `server@SSL`) keeps its signs, so that no known server is called so.
 fn host(path: &str) -> Option<String> {
@@ -88,15 +139,33 @@ fn may_look(path: &str, hosts: &HashSet<String>) -> bool {
     host(path).is_none_or(|h| hosts.contains(&h))
 }
 
+/// The files under the folders looked at: the models of a folder share it.
+type Folders = HashMap<PathBuf, HashMap<String, PathBuf>>;
+
 /// The external files of a `.max`, one per stored path; `roots` are the folders of the person's libraries.
 pub fn externals(max: &Path, roots: &[PathBuf]) -> Vec<External> {
     let base = max.parent().unwrap_or(Path::new(""));
-    externals_from(base, maxfile::read_assets(max), &known_hosts(max, roots))
+    externals_from(base, maxfile::read_assets(max), &known_hosts(max, roots), roots, &mut Folders::new())
 }
 
-fn externals_from(base: &Path, assets: Vec<maxfile::Asset>, hosts: &HashSet<String>) -> Vec<External> {
+/// The external files that several `.max` do not find, each file read once: (the `.max`, what it lacks).
+pub fn lacking(files: &[PathBuf], roots: &[PathBuf], cancelled: &dyn Fn() -> bool) -> Vec<(PathBuf, External)> {
+    let hosts = known_hosts(Path::new(""), &[roots, files].concat());
+    let mut folders = Folders::new();
+    let mut out = Vec::new();
+    for file in files {
+        if cancelled() {
+            break;
+        }
+        let base = file.parent().unwrap_or(Path::new(""));
+        let list = externals_from(base, maxfile::read_assets(file), &hosts, roots, &mut folders);
+        out.extend(list.into_iter().filter(|e| e.state != State::Found).map(|e| (file.clone(), e)));
+    }
+    out
+}
+
+fn externals_from(base: &Path, assets: Vec<maxfile::Asset>, hosts: &HashSet<String>, roots: &[PathBuf], folders: &mut Folders) -> Vec<External> {
     let mut seen = HashSet::new();
-    let mut nearby: Option<HashMap<String, PathBuf>> = None;
     let mut out = Vec::new();
     for asset in assets {
         if Path::new(&asset.stored).extension().is_none() || !seen.insert(asset.stored.to_lowercase()) {
@@ -108,7 +177,11 @@ fn externals_from(base: &Path, assets: Vec<maxfile::Asset>, hosts: &HashSet<Stri
             || (!asset.resolved.is_empty() && there(Path::new(&asset.resolved)));
         let state = if found {
             State::Found
-        } else if nearby.get_or_insert_with(|| files_under(base)).contains_key(&base_name(&asset.stored).to_lowercase()) {
+        } else if folders
+            .entry(base.to_path_buf())
+            .or_insert_with(|| files_around(base, roots))
+            .contains_key(&base_name(&asset.stored).to_lowercase())
+        {
             State::Nearby
         } else {
             State::Missing
@@ -234,6 +307,34 @@ pub fn is_disposable(kind: &str, stored: &str) -> bool {
     name.contains("checker") && (image || kind.trim_start_matches('#').eq_ignore_ascii_case("bitmap"))
 }
 
+/// The missing files of one type, to remove at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leftover {
+    /// The extension, with its dot; `None` for the "checker" images.
+    pub extension: Option<String>,
+    /// Almost never needed (see [`is_disposable`]).
+    pub disposable: bool,
+    /// The `.max`, and the path it stores.
+    pub lost: Vec<(PathBuf, String)>,
+}
+
+/// What is missing, by type: first what is almost never needed, then what there is most of.
+pub fn leftovers(lacking: &[(PathBuf, External)]) -> Vec<Leftover> {
+    let mut out: Vec<Leftover> = Vec::new();
+    for (file, e) in lacking.iter().filter(|(_, e)| e.state == State::Missing) {
+        let ext = extension(base_name(&e.stored));
+        let disposable = is_disposable(&e.kind, &e.stored);
+        let extension = (!disposable || ext == "cube" || ext == "hdr").then(|| format!(".{ext}"));
+        let lost = (file.clone(), e.stored.clone());
+        match out.iter_mut().find(|l| l.extension == extension) {
+            Some(leftover) => leftover.lost.push(lost),
+            None => out.push(Leftover { extension, disposable, lost: vec![lost] }),
+        }
+    }
+    out.sort_by_key(|l| (!l.disposable, std::cmp::Reverse(l.lost.len())));
+    out
+}
+
 /// Looks for files by name in a folder and its subfolders: lower-case name, and where the first one is.
 pub fn find_by_name(folder: &Path, names: &HashSet<String>, cancelled: &dyn Fn() -> bool) -> HashMap<String, PathBuf> {
     let mut found = HashMap::new();
@@ -292,9 +393,10 @@ pub fn job(edits: &[Edit]) -> (Job, Vec<PathBuf>) {
     (Job { function: "olib_batchPaths", arguments: Vec::new(), lines, stall: Duration::from_secs(150) }, files)
 }
 
-/// The file of this name in the folder of a `.max` (three levels down), for what is [`State::Nearby`].
-pub fn nearby(max: &Path, stored: &str) -> Option<PathBuf> {
-    files_under(max.parent()?).remove(&base_name(stored).to_lowercase())
+/// The file of this name in the folder of a `.max` (three levels down) or in the maps beside it, for what is
+/// [`State::Nearby`].
+pub fn nearby(max: &Path, stored: &str, roots: &[PathBuf]) -> Option<PathBuf> {
+    files_around(max.parent()?, roots).remove(&base_name(stored).to_lowercase())
 }
 
 #[cfg(test)]
@@ -313,16 +415,36 @@ mod tests {
     }
 
     #[test]
+    fn the_maps_of_a_pack_left_as_it_came_are_found() {
+        let dir = folder("beside");
+        let (volume, shop) = (dir.join("VOL.100"), dir.join("Shop"));
+        let mesh = volume.join("V100_VRay").join("V100");
+        for sub in [&mesh, &volume.join("V100_Maps"), &shop.join("Sofas"), &shop.join("z-maps").join("Chair")] {
+            std::fs::create_dir_all(sub).unwrap();
+        }
+        std::fs::write(volume.join("V100_Maps").join("Leaf.jpg"), b"x").unwrap();
+        std::fs::write(shop.join("z-maps").join("Chair").join("oak.jpg"), b"x").unwrap();
+        std::fs::write(shop.join("Chair.max"), b"x").unwrap();
+        let roots = [dir.clone()];
+        assert_eq!(maps_beside(&mesh, &roots), [volume.join("V100_Maps")]);
+        assert_eq!(nearby(&mesh.join("a.max"), r"\\leaf.jpg", &roots), Some(volume.join("V100_Maps").join("Leaf.jpg")));
+        // the maps beside other models are theirs
+        assert!(maps_beside(&shop.join("Sofas"), &roots).is_empty());
+        // and nothing above the library is looked at
+        assert!(maps_beside(&mesh, std::slice::from_ref(&mesh)).is_empty());
+    }
+
+    #[test]
     fn each_file_is_found_nearby_or_missing_and_told_once() {
         let dir = folder("states");
         std::fs::create_dir_all(dir.join("maps")).unwrap();
         std::fs::write(dir.join("here.jpg"), b"x").unwrap();
         std::fs::write(dir.join("maps").join("Oak.JPG"), b"x").unwrap();
         let list = ["here.jpg", r"Q:\old\oak.jpg", r"Q:\old\OAK.jpg", r"Q:\old\gone.png", "noextension"];
-        let out = externals_from(&dir, list.into_iter().map(asset).collect(), &HashSet::new());
+        let out = externals_from(&dir, list.into_iter().map(asset).collect(), &HashSet::new(), &[], &mut Folders::new());
         let states: Vec<_> = out.iter().map(|e| (base_name(&e.stored), e.state)).collect();
         assert_eq!(states, [("here.jpg", State::Found), ("oak.jpg", State::Nearby), ("gone.png", State::Missing)]);
-        assert_eq!(nearby(&dir.join("a.max"), r"Q:\old\oak.jpg"), Some(dir.join("maps").join("Oak.JPG")));
+        assert_eq!(nearby(&dir.join("a.max"), r"Q:\old\oak.jpg", &[]), Some(dir.join("maps").join("Oak.JPG")));
     }
 
     #[test]
@@ -359,6 +481,23 @@ mod tests {
         assert!(is_disposable("Photometric", r"C:\x\Film.CUBE") && is_disposable("Bitmap", "sky.hdr"));
         assert!(is_disposable("Bitmap", "UV_Checker.png") && is_disposable("#bitmap", "checker.xyz"));
         assert!(!is_disposable("Bitmap", "oak.png") && !is_disposable("XRef", "checker.max"));
+    }
+
+    #[test]
+    fn what_is_missing_goes_by_type_with_the_disposable_first() {
+        let max = |n: &str| PathBuf::from(format!(r"S:\{n}.max"));
+        let lack = |n: &str, stored: &str, state| (max(n), External { kind: "Bitmap".into(), stored: stored.into(), state });
+        let list = [
+            lack("a", r"Q:\oak.JPG", State::Missing),
+            lack("b", r"Q:\pine.jpg", State::Missing),
+            lack("a", r"Q:\Film.cube", State::Missing),
+            lack("a", "UV_Checker.jpg", State::Missing),
+            lack("a", "near.cube", State::Nearby),
+            lack("b", r"Q:\Film.CUBE", State::Missing),
+        ];
+        let out: Vec<_> = leftovers(&list).into_iter().map(|l| (l.extension, l.disposable, l.lost.len())).collect();
+        assert_eq!(out, [(Some(".cube".into()), true, 2), (None, true, 1), (Some(".jpg".into()), false, 2)]);
+        assert_eq!(leftovers(&list)[0].lost, [(max("a"), r"Q:\Film.cube".into()), (max("b"), r"Q:\Film.CUBE".into())]);
     }
 
     #[test]

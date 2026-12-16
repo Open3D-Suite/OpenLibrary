@@ -6,9 +6,11 @@ use super::OpenLibraryApp;
 use crate::library::Asset;
 use crate::maxbatch::{self, Job, Outcome};
 use crate::maxfile::Engine;
+use crate::missing::{self, Edit};
 use crate::modelstats;
 use crate::task::Task;
 use crate::texts::{Text, fill};
+use crate::ui_leftovers::Choice;
 use crate::ui_missing::MissingWindow;
 use eframe::egui;
 use serde_json::Value;
@@ -35,6 +37,8 @@ pub(super) struct PreviewJob {
 enum Kind {
     Previews(Vec<PreviewJob>),
     Stats(Vec<PathBuf>),
+    /// Paths taken out of `.max` files.
+    Paths(Vec<Edit>),
 }
 
 /// The batch that is running.
@@ -44,6 +48,8 @@ pub(super) struct Work {
     total: usize,
     ok: usize,
     failed: usize,
+    /// The paths changed.
+    changed: u64,
 }
 
 /// Where the preview of a model goes: in the place of the one there is, if 3ds Max can write it, or beside it.
@@ -96,6 +102,7 @@ impl OpenLibraryApp {
         let (job, name) = match &kind {
             Kind::Previews(jobs) => (preview_job(jobs, self.settings.data.get("preview")), "previews"),
             Kind::Stats(files) => (modelstats::job(files), "stats"),
+            Kind::Paths(edits) => (missing::job(edits).0, "leftovers"),
         };
         if job.lines.is_empty() {
             return;
@@ -106,7 +113,7 @@ impl OpenLibraryApp {
             link.send(Event::Ended(result));
         });
         self.notice = None;
-        self.work = Some(Work { kind, task, total, ok: 0, failed: 0 });
+        self.work = Some(Work { kind, task, total, ok: 0, failed: 0, changed: 0 });
     }
 
     /// Asks before making previews, because it writes in the library.
@@ -150,11 +157,15 @@ impl OpenLibraryApp {
                     let file = match &work.kind {
                         Kind::Previews(jobs) => jobs.get(n).map(|j| j.file.clone()),
                         Kind::Stats(files) => files.get(n).cloned(),
+                        Kind::Paths(_) => None,
                     };
                     let is_stats = matches!(work.kind, Kind::Stats(_));
                     match outcome {
                         Ok(fields) => {
                             work.ok += 1;
+                            if let Kind::Paths(_) = &work.kind {
+                                work.changed += fields.first().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+                            }
                             if let (Some(file), Some(stats)) = (file, modelstats::parse(&fields)) {
                                 self.stats.put(&file, Some(stats));
                             }
@@ -177,7 +188,17 @@ impl OpenLibraryApp {
 
     fn end_work(&mut self, result: Result<(), String>) {
         let Some(work) = self.work.take() else { return };
-        let mut text = fill(self.t(Text::BatchDone), &[("ok", &work.ok), ("failed", &work.failed)]);
+        let mut text = match &work.kind {
+            Kind::Paths(edits) => {
+                let files: HashSet<&PathBuf> = edits.iter().map(|(file, _, _)| file).collect();
+                self.forget_detail(&files.into_iter().cloned().collect::<Vec<_>>()); // looked at again
+                fill(self.t(Text::LeftRemoved), &[("count", &work.changed), ("files", &work.ok)])
+            }
+            _ => fill(self.t(Text::BatchDone), &[("ok", &work.ok), ("failed", &work.failed)]),
+        };
+        if work.failed > 0 && matches!(work.kind, Kind::Paths(_)) {
+            text = format!("{text} {}", fill(self.t(Text::RelinkFailed), &[("count", &work.failed)]));
+        }
         if work.task.cancelled() {
             text = format!("{} {text}", self.t(Text::Cancelled));
         }
@@ -233,6 +254,7 @@ impl OpenLibraryApp {
                 self.forget_detail(&answer.saved); // looked at again
             }
         }
+        self.leftovers_window(ctx);
         let Some(jobs) = &self.preview_ask else { return };
         let replaced = jobs.iter().filter(|j| j.replaces).count();
         let mut text = fill(self.t(Text::PreviewAsk), &[("count", &jobs.len())]);
@@ -257,6 +279,24 @@ impl OpenLibraryApp {
         {
             self.start(Kind::Previews(jobs));
         }
+    }
+
+    /// What is still lost after relinking: what to remove at once.
+    fn leftovers_window(&mut self, ctx: &egui::Context) {
+        let Some(choice) = self.leftovers.as_mut().and_then(|w| w.show(ctx)) else { return };
+        match choice {
+            Choice::Remove(_) if self.work.is_some() => {
+                self.notice = Some(self.t(Text::BatchBusy).to_string()); // the window stays, to try again
+                return;
+            }
+            Choice::Remove(edits) => self.start(Kind::Paths(edits)),
+            Choice::List(files) => {
+                let name = format!("{} .max", files.len());
+                self.missing = Some(MissingWindow::new(&name, (files, self.all_roots()), &self.data_dir, self.lang, self.wake.clone()));
+            }
+            Choice::Leave => {}
+        }
+        self.leftovers = None;
     }
 
     /// Draws the catalogue when it is open; `false` when it is not.

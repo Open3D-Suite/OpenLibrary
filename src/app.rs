@@ -10,14 +10,15 @@ mod live;
 mod merge;
 mod work;
 
+pub(crate) use frame::engine_name;
 pub(crate) use gallery::{Grid, heart, picture};
 
 use crate::favorites::{self, TabView};
 use crate::foldertree::{self, SideTree};
 use crate::kit;
-use crate::library::{Asset, LibraryIndex, hidden_folders, norm_key};
+use crate::library::{Asset, LibraryIndex, hidden_folders};
 use crate::max_session::MaxSession;
-use crate::maxfile::EngineCache;
+use crate::maxfile::{Engine, EngineCache};
 use crate::missing::CheckCache;
 use crate::modelstats::StatsCache;
 use crate::open3d_settings::{self, Language};
@@ -28,9 +29,10 @@ use crate::task::Task;
 use crate::texts::{Text, fill};
 use crate::thumbs::ThumbLoader;
 use crate::ui_catalog::CatalogWindow;
+use crate::ui_leftovers::LeftoversWindow;
 use crate::ui_missing::MissingWindow;
 use crate::ui_settings::{Page, SettingsWindow};
-use crate::ui_surfaces::{SurfacePanel, Tools};
+use crate::ui_surfaces::{Places, SurfacePanel, Tools};
 use eframe::egui::{self, Color32, TextureHandle, TextureOptions};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -92,6 +94,8 @@ struct ModelsTab {
     progress: Option<(usize, usize)>,
     side: SideTree,
     hidden: HashSet<String>,
+    /// The renderers ticked in the settings.
+    engines: Vec<Engine>,
     all_count: usize,
     favorite_count: usize,
     shown: Vec<Shown>,
@@ -165,6 +169,7 @@ pub struct OpenLibraryApp {
     catalog: Option<CatalogWindow>,
     live: Option<live::Live>,
     relink_ask: Option<Vec<(PathBuf, Arc<Asset>)>>,
+    leftovers: Option<LeftoversWindow>,
     look: Option<QuickLook>,
     settings_window: Option<SettingsWindow>,
     setup: Option<crate::ui_setup::SetupWindow>,
@@ -174,6 +179,7 @@ pub struct OpenLibraryApp {
     title_bar: u8,
     /// Looks at the workspace's file every few seconds, on a thread: the server may be slow.
     ws_watch: Option<Task<WsStamp>>,
+    engine_sweep: Option<Task<()>>,
 }
 
 impl OpenLibraryApp {
@@ -247,6 +253,7 @@ impl OpenLibraryApp {
             catalog: None,
             live: None,
             relink_ask: None,
+            leftovers: None,
             look: None,
             settings_window: None,
             setup: None,
@@ -254,6 +261,7 @@ impl OpenLibraryApp {
             ask_text: String::new(),
             title_bar: 8,
             ws_watch: None,
+            engine_sweep: None,
         };
         app.reset_tabs();
         app.watch_workspace();
@@ -280,6 +288,10 @@ impl OpenLibraryApp {
     /// Sets a value of the settings, which are saved a little later.
     fn set(&mut self, key: &str, value: impl Into<Value>) {
         self.settings.data.insert(key.into(), value.into());
+        self.save_soon();
+    }
+
+    fn save_soon(&mut self) {
         self.save_at.get_or_insert_with(|| Instant::now() + Duration::from_millis(800));
     }
 
@@ -333,10 +345,10 @@ impl OpenLibraryApp {
         let view = favorites::tab_view(self.settings.libraries().get(tab));
         let kind = self.kind_of(tab).to_string();
         if kind != "models" {
-            let panel = self
-                .kept_surfaces
-                .remove(&tab)
-                .unwrap_or_else(|| SurfacePanel::new(&kind, view, (&roots, &self.measures_dirs()), &self.data_dir, self.lang, self.wake.clone()));
+            let panel = self.kept_surfaces.remove(&tab).unwrap_or_else(|| {
+                let places = Places { roots, measures: self.measures_dirs(), skip: self.settings.tab_skip(tab) };
+                SurfacePanel::new(&kind, (SideTree::new(&self.settings, tab), view), places, &self.data_dir, self.lang, self.wake.clone())
+            });
             self.surfaces = Some(panel);
             return;
         }
@@ -345,7 +357,7 @@ impl OpenLibraryApp {
             self.models.dirty = true;
             return;
         }
-        self.models = ModelsTab { side: SideTree { favorites: view.opens_favorites, ..SideTree::default() }, dirty: true, ..ModelsTab::default() };
+        self.models = ModelsTab { side: SideTree::new(&self.settings, tab), dirty: true, ..ModelsTab::default() };
         if !roots.is_empty() {
             self.scan(true);
         }
@@ -358,13 +370,14 @@ impl OpenLibraryApp {
         }
         let roots = self.settings.library_paths(self.tab);
         let cache = self.data_dir.join("library").join(crate::library::cache_name(&roots));
-        let known = self.models.index.clone();
+        let (known, skip) = (self.models.index.clone(), self.settings.tab_skip(self.tab));
         let (send, receive) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let (stop, wake) = (cancel.clone(), self.wake.clone());
         std::thread::spawn(move || {
             let fresh = known.is_none();
             let mut index = known.unwrap_or_else(|| LibraryIndex::new(&roots));
+            index.skip = skip;
             if fresh && index.load(&cache) && send.send(Snapshot::Index { index: index.clone(), done: false }).is_ok() {
                 wake();
             }
@@ -403,9 +416,6 @@ impl OpenLibraryApp {
         }
         self.models.progress = progress.or(self.models.progress);
         let Some((index, done)) = latest else { return };
-        if self.models.side.expanded.is_empty() {
-            self.models.side.expanded.extend(index.roots.iter().map(|r| norm_key(r)));
-        }
         self.models.index = Some(index);
         if done {
             self.models.scan = None;
@@ -442,6 +452,9 @@ impl OpenLibraryApp {
                 Found::File => self.models.dirty |= self.filters_need_files(),
             }
         }
+        if self.engine_sweep.as_ref().is_some_and(|s| !s.poll().is_empty()) {
+            self.count_models();
+        }
     }
 
     /// The folders of every tab.
@@ -454,23 +467,56 @@ impl OpenLibraryApp {
         favorites::tab_view(self.settings.libraries().get(self.tab))
     }
 
-    fn favorite_key(&self, key: &str) -> String {
+    fn favorite_key(&self, key: &str) -> favorites::Key {
         favorites::model_key(self.models.index.as_ref().map_or(&[], |i| i.roots.as_slice()), key)
     }
 
     fn toggle_favorites(&mut self, keys: &[String]) {
-        let keys: Vec<String> = keys.iter().map(|k| self.favorite_key(k)).collect();
+        let keys: Vec<favorites::Key> = keys.iter().map(|k| self.favorite_key(k)).collect();
         favorites::toggle(&mut self.settings, &keys);
         self.save_settings();
         self.models.dirty = true;
     }
 
+    /// Reads the renderer of the models that do not say it in their name, so that those of renderers not ticked in the
+    /// settings are neither shown nor counted.
+    fn sweep_engines(&mut self) {
+        self.engine_sweep = None;
+        let Some(index) = self.models.index.as_ref().filter(|_| self.models.engines.len() < Engine::ALL.len()) else { return };
+        let rows = index.rows().iter().filter(|r| !self.models.hidden.contains(&r.folder));
+        let files: Vec<PathBuf> = rows.flat_map(|r| &r.asset.auto_files).filter(|f| self.engines.peek(f).is_none()).cloned().collect();
+        if files.is_empty() {
+            return;
+        }
+        let engines = self.engines.clone();
+        self.engine_sweep = Some(Task::start(self.wake.clone(), move |link| {
+            for some in files.chunks(40) {
+                for file in some {
+                    if link.cancelled() {
+                        return;
+                    }
+                    engines.detect(file);
+                }
+                link.send(());
+            }
+            let _ = engines.save(); // only a cache
+        }));
+    }
+
     /// Works out again what is hidden, and the rows of the tree.
     fn rebuild_tree(&mut self) {
-        let (names, paths) = self.settings.hidden();
+        let (names, paths) = self.settings.hidden_in(self.tab);
+        self.models.engines = self.settings.engines();
         let Some(index) = &self.models.index else { return };
         self.models.hidden = hidden_folders(&index.folders, &index.roots, &names, &paths);
-        let rows = index.rows().iter().filter(|r| !self.models.hidden.contains(&r.folder));
+        self.count_models();
+        self.sweep_engines();
+    }
+
+    /// The rows of the tree, with how many models each folder shows.
+    fn count_models(&mut self) {
+        let Some(index) = &self.models.index else { return };
+        let rows = index.rows().iter().filter(|r| !self.models.hidden.contains(&r.folder) && self.of_engines(&r.asset));
         let totals = foldertree::totals(&index.roots, rows.clone().map(|r| r.folder.as_str()));
         self.models.all_count = rows.count();
         self.models.side.folders = foldertree::rows(&index.roots, &index.folders, &self.models.hidden);
@@ -715,6 +761,7 @@ impl OpenLibraryApp {
             || self.merge_ask.is_some()
             || self.preview_ask.is_some()
             || self.relink_ask.is_some()
+            || self.leftovers.is_some()
     }
 
     fn quick_look(&mut self) {

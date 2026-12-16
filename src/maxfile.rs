@@ -267,28 +267,36 @@ pub enum Engine {
     Corona,
     VRay,
     FStorm,
+    Arnold,
     Other,
 }
 
 impl Engine {
+    pub const ALL: [Self; 5] = [Self::Corona, Self::VRay, Self::FStorm, Self::Arnold, Self::Other];
+
     /// The name used in settings files and caches.
     pub fn key(self) -> &'static str {
         match self {
             Self::Corona => "corona",
             Self::VRay => "vray",
             Self::FStorm => "fstorm",
+            Self::Arnold => "arnold",
             Self::Other => "other",
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
-        [Self::Corona, Self::VRay, Self::FStorm, Self::Other].into_iter().find(|e| e.key() == key)
+        Self::ALL.into_iter().find(|e| e.key() == key)
     }
 }
 
 /// The renderers recognised, in the order that wins a tie, with the words that name each one.
 const ENGINE_KEYS: [(Engine, &[&str]); 3] =
     [(Engine::Corona, &["corona"]), (Engine::VRay, &["vray", "v-ray", "v_ray"]), (Engine::FStorm, &["fstorm"])];
+
+/// Names of Arnold's materials and lights in a scene. Its own name tells nothing: it is the renderer 3ds Max puts in
+/// every new scene.
+const ARNOLD: [&str; 4] = ["Standard Surface", "Standard Hair", "Standard Volume", "Arnold Light"];
 
 fn score(text: &str) -> [usize; 3] {
     let text = text.to_lowercase();
@@ -325,7 +333,29 @@ pub fn engine_from_classes(classes: &str, dlls: &str) -> Engine {
             *total += n;
         }
     }
-    winner(usage).or_else(|| winner(score(&format!("{classes}{dlls}")))).unwrap_or(Engine::Other)
+    let arnold = || ARNOLD.iter().any(|name| classes.contains(name)).then_some(Engine::Arnold);
+    winner(usage).or_else(arnold).or_else(|| winner(score(&format!("{classes}{dlls}")))).unwrap_or(Engine::Other)
+}
+
+/// The first bytes of a zstd stream.
+const ZSTD: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+
+/// A stream by its name, opened. Saved with "Compress on Save", older versions of 3ds Max keep the name of the
+/// stream and write gzip; the newer ones write zstd, after two bytes of their own, in `<name>_Compressed`.
+fn opened<R: Read + Seek>(cf: &mut CompoundFile<R>, name: &str) -> Result<Option<Vec<u8>>, CfbError> {
+    const LIMIT: u64 = 8 << 20;
+    if let Some(data) = cf.read_stream(name, LIMIT)? {
+        return Ok(Some(unpacked(data, LIMIT)));
+    }
+    let Some(data) = cf.read_stream(&format!("{name}_Compressed"), LIMIT)? else { return Ok(None) };
+    let mut out = Vec::new();
+    if let Some(start) = (0..=8).find(|at| data.get(*at..).is_some_and(|d| d.starts_with(&ZSTD)))
+        && let Ok(reader) = ruzstd::decoding::StreamingDecoder::new(&data[start..])
+    {
+        // what was opened before a fault still tells the renderer
+        let _ = reader.take(LIMIT).read_to_end(&mut out);
+    }
+    Ok(Some(out))
 }
 
 /// A stream as 3ds Max wrote it: saved with "Compress on Save", most streams are gzip, and are opened here.
@@ -342,20 +372,20 @@ fn unpacked(data: Vec<u8>, limit: u64) -> Vec<u8> {
     }
 }
 
-/// The name of the cache of renderers in the data folder. It changed when compressed scenes began to be read:
-/// what the old one says of them is wrong.
-pub const ENGINE_CACHE: &str = "engines-2.json";
+/// The name of the cache of renderers in the data folder. It changes when scenes are read in another way (the
+/// compressed ones, those of Arnold): what the old one says of them is wrong.
+pub const ENGINE_CACHE: &str = "engines-4.json";
 
 /// The renderer a `.max` file was made for; `Other` when it cannot be read.
 pub fn detect_engine(path: &Path) -> Engine {
     let read = || -> Result<(Vec<u8>, Vec<u8>), CfbError> {
         let mut cf = CompoundFile::open(path)?;
-        let classes = match cf.read_stream("ClassDirectory3", 8 << 20)? {
+        let classes = match opened(&mut cf, "ClassDirectory3")? {
             Some(c) => c,
-            None => cf.read_stream("ClassDirectory2", 8 << 20)?.unwrap_or_default(),
+            None => opened(&mut cf, "ClassDirectory2")?.unwrap_or_default(),
         };
-        let dlls = cf.read_stream("DllDirectory", 8 << 20)?.unwrap_or_default();
-        Ok((unpacked(classes, 8 << 20), unpacked(dlls, 8 << 20)))
+        let dlls = opened(&mut cf, "DllDirectory")?.unwrap_or_default();
+        Ok((classes, dlls))
     };
     match read() {
         Ok((classes, dlls)) => engine_from_classes(&utf16(&classes), &utf16(&dlls)),
@@ -750,6 +780,10 @@ mod tests {
         assert_eq!(engine_from_classes("FStormMtl", ""), Engine::FStorm);
         // only a renderer: it decides
         assert_eq!(engine_from_classes("CoronaRenderer Standard", ""), Engine::Corona);
+        // Arnold is in every new scene: only what is made for it tells
+        assert_eq!(engine_from_classes("Arnold Box Standard Surface", "coronamax2026.dlr"), Engine::Arnold);
+        assert_eq!(engine_from_classes("Arnold Box Standard", ""), Engine::Other);
+        assert_eq!(engine_from_classes("Arnold CoronaPhysicalMtl Standard Surface", ""), Engine::Corona);
         // a tie: Corona first
         assert_eq!(engine_from_classes("CoronaMtl VRayMtl", ""), Engine::Corona);
         assert_eq!(engine_from_classes("Standard Box", "maxscrpt.dlx"), Engine::Other);
@@ -775,6 +809,17 @@ mod tests {
         let (classes, dlls) = (gzip(&utf16("CoronaMtl\0Multi/Sub-Object\0CoronaRenderer\0")), gzip(&utf16("coronamax2020.dlr\0")));
         std::fs::write(&path, compound(&[("ClassDirectory3", &classes), ("DllDirectory", &dlls)])).unwrap();
         assert_eq!(detect_engine(&path), Engine::Corona);
+        // the newer versions write zstd, under another name and after two bytes of their own
+        let zstd = |data: &[u8]| {
+            let mut out = vec![0xff, 0xff];
+            out.extend(ruzstd::encoding::compress_to_vec(data, ruzstd::encoding::CompressionLevel::Fastest));
+            out
+        };
+        let (classes, dlls) = (zstd(&utf16("VRayMtl\0VRay2SidedMtl\0CoronaRenderer\0")), zstd(&utf16("vrender2026.dlr\0")));
+        std::fs::write(&path, compound(&[("ClassDirectory3_Compressed", &classes), ("DllDirectory_Compressed", &dlls)])).unwrap();
+        assert_eq!(detect_engine(&path), Engine::VRay);
+        std::fs::write(&path, compound(&[("ClassDirectory3_Compressed", &[0xff, 0xff, 0x28, 0xb5, 0x2f, 0xfd, 9, 9])])).unwrap();
+        assert_eq!(detect_engine(&path), Engine::Other);
         // a stream that only looks compressed is read as it is
         assert_eq!(unpacked(vec![0x1f, 0x8b, 1, 2], 100), [0x1f, 0x8b, 1, 2]);
         std::fs::write(&path, b"broken").unwrap();
@@ -919,9 +964,9 @@ mod tests {
 
     #[test]
     fn the_engine_keys_round_trip() {
-        for engine in [Engine::Corona, Engine::VRay, Engine::FStorm, Engine::Other] {
+        for engine in Engine::ALL {
             assert_eq!(Engine::from_key(engine.key()), Some(engine));
         }
-        assert_eq!(Engine::from_key("arnold"), None);
+        assert_eq!(Engine::from_key("redshift"), None);
     }
 }

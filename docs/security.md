@@ -10,7 +10,7 @@ against. It follows the checklist of the Open3D-SDK; a change to any of these up
 | `.max` files (`src/maxfile.rs`) | Read without 3ds Max, as data. Every chain of sectors is bounded by the size of the file, tables and streams by a fixed size; a tampered file gives nothing. |
 | Paths written in a `.max` (`src/missing.rs`) | Shown, and looked for on this computer. A network path is looked at only on a computer the person already uses (that of a library, of the `.max` or of a mapped drive), so that a file cannot make Windows sign in to another. |
 | Images: previews, maps, clipboard | Decoded in Rust (`image`), with its memory limits; one that breaks its decoder has no thumbnail. |
-| Downloads: zip, rar, 7z (`src/archives.rs`) | Extracted by the 7-Zip, NanaZip or UnRAR installed, or the `tar` of Windows, run by their whole path with their arguments apart, into a new folder of the app; at most 60 GB. Links are left out. Names that become files are cleaned (`catalog::clean_name`), and what exists is replaced only after asking. |
+| Downloads: zip, rar, 7z (`src/archives.rs`) | Extracted by the 7-Zip, NanaZip or UnRAR installed, or the `tar` of Windows, run by their whole path with their arguments apart, into a new folder of the app; at most 60 GB. Archives inside it are opened in the same way, up to 30 and two levels. Links are left out. Names that become files are cleaned (`catalog::clean_name`), and what exists is replaced only after asking. |
 | `settings.json` and caches | JSON; a value of the wrong kind is ignored. |
 | The team's `workspace.json` (`src/settings/workspace.rs`) | Only six keys are taken. Patterns of hidden folders take a time bounded by their length. One that cannot be read is never written over. |
 | `openlibrary_medidas.json`, `medidas\*.json` | Numbers, in cm. |
@@ -34,7 +34,7 @@ against. It follows the checklist of the Open3D-SDK; a change to any of these up
 ## What it writes outside its own folders
 
 - In a library, and only when asked: previews beside their model, catalogued downloads, proxies (`_proxies`), and the
-  paths, layers or Corona version of a `.max`.
+  paths, layers, or Corona or V-Ray version of a `.max`.
 - When the person asks for them in the welcome: the shortcuts `OpenLibrary.lnk` on the desktop and in the Start menu
   of the user, made by Windows' own PowerShell (`WScript.Shell`), with the paths in environment variables and never in
   its script.
@@ -48,11 +48,11 @@ It never asks for administrator rights, never uses the internet and downloads no
 
 ## What it does not protect against
 
-- **Opening a `.max` in 3ds Max.** The 3ds Max in the background (previews, model data, *Corona version*, *layer 0*) is
+- **Opening a `.max` in 3ds Max.** The 3ds Max in the background (previews, model data, the versions of a pack, *Corona version*, *layer 0*) is
   always started with *Safe Scene Script Execution* on, and does nothing without it: the scripts of a scene may run,
   but not commands of the system, Python, .NET or what writes scripts. Merging a model into your own 3ds Max is as safe
   as its *Preferences > Security*: keep it on, and do not open files you do not trust. The same goes for `.mat`
-  libraries and for the OSL shaders of a library.
+  libraries, those of a downloaded pack among them, and for the OSL shaders of a library.
 - **Programs of the same Windows user.** They can read what that user can, the token included.
 - **Files of a download.** A double click in the catalogue opens only images and texts; anything else is shown in its
   folder, not opened.

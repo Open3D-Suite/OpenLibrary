@@ -5,7 +5,7 @@ your own folders with previews, drag a model or a material into the scene, and c
 click. A single Windows program, nothing else to install, no account. Part of the
 [Open3D](https://github.com/Open3D-Suite) suite of open-source tools for 3D work.
 
-**Version 0.1.7** – what changed in each version is in [`CHANGELOG.md`](CHANGELOG.md).
+**Version 0.1.8** – what changed in each version is in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Install
 
@@ -35,7 +35,8 @@ later); restart 3ds Max. Then:
 - **Models**: drag one or several cards onto 3ds Max and choose how they come in: placed with the mouse, as a Corona or
   V-Ray proxy, or in their original place. A model the scene has already can come in as an instance.
 - **Materials, textures and interiors**: drag a card onto an object or onto the Slate editor.
-- **Catalogue** opens a download and leaves it in the library under one name.
+- **Catalogue** opens a download and leaves it in the library under one name; a pack with several models, each with its
+  own name and picture, in Corona, V-Ray or both.
 
 A library is only folders of yours: OpenLibrary keeps no database and changes nothing in them unless you ask.
 OpenLibrary does not use the internet.

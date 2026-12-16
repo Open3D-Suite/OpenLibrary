@@ -169,6 +169,26 @@ texts! {
         "Archivos .max que se reescriben: {files}. Rutas re-enlazadas: {linked}. Referencias quitadas: {removed}, que no se pueden recuperar desde aquí: esos mapas se quedan sin imagen. ¿Seguir?";
     MissingAskClose => "There are changes not saved in the .max. Close without saving them?",
         "Hay cambios sin guardar en el .max. ¿Cerrar sin guardarlos?";
+    LeftTitle => "Still lost",
+        "Siguen perdidas";
+    LeftHead => "Tick what you do not want, and it is removed at once from every .max:",
+        "Marca lo que no quieras y se quita de golpe de todos los .max:";
+    LeftCheckers => "checker",
+        "checker";
+    LeftNote => "The .max stop asking for them. It cannot be undone from here, and a map you remove is left without its image.",
+        "Los .max dejan de pedirlas. No se puede deshacer desde aquí, y el mapa que quites se queda sin imagen.";
+    LeftRemove => "Remove {count}",
+        "Quitar {count}";
+    LeftList => "See the list…",
+        "Ver la lista…";
+    LeftListTip => "One by one, to relink or remove each",
+        "Una a una, para re-enlazar o quitar cada una";
+    LeftLeave => "Leave them",
+        "Dejarlas";
+    LeftLooking => "Looking at what is still lost…",
+        "Mirando qué sigue perdido…";
+    LeftRemoved => "Removed: {count} paths, from {files} .max files.",
+        "Quitadas: {count} rutas, de {files} archivos .max.";
     EngineUnknown => "  ·  renderer not known",
         "  ·  motor sin identificar";
     ReasonOpen => "3ds Max could not open it.",
@@ -259,6 +279,44 @@ texts! {
         "{count} archivos ({skipped} repetidos fuera)";
     CatalogNoPreview => "Without a preview: drag an image to list 2, or make it later.",
         "Sin preview: arrastra una imagen a la lista 2 o hazlo después.";
+    CatalogPack => "Several models: each keeps its name",
+        "Varios modelos: cada uno con su nombre";
+    CatalogPackTip => "For packs: a folder with every model and its own image, and the textures of them all once. Without it, all the .max are versions of one model.",
+        "Para packs: una carpeta con cada modelo y su imagen, y las texturas de todos una sola vez. Sin esto, todos los .max son versiones de un solo modelo.";
+    CatalogPackName => "New folder for the pack",
+        "Carpeta nueva para el pack";
+    CatalogPackNoName => "Empty: straight into the folder chosen",
+        "Vacío: directamente en la carpeta elegida";
+    CatalogVersions => "Leave each model in",
+        "Dejar cada modelo en";
+    CatalogVersionsTip => "With both, each model is one card and the .max of your renderer is the one that comes in.",
+        "Con los dos, cada modelo es una sola tarjeta y entra el .max de tu motor.";
+    CatalogCame => "comes in the pack",
+        "viene en el pack";
+    CatalogFromLibrary => "with the materials of the pack",
+        "con los materiales del pack";
+    CatalogFromVray => "converted from V-Ray",
+        "convertido desde V-Ray";
+    CatalogNoVersion => "not in this pack",
+        "no está en este pack";
+    CatalogSources => "Folders of the pack",
+        "Carpetas del pack";
+    CatalogPackSum => "{models} models · {files} .max · about {size}",
+        "{models} modelos · {files} .max · unos {size}";
+    CatalogPackMade => "{count} .max made by a 3ds Max in the background",
+        "{count} .max los hace un 3ds Max en segundo plano";
+    CatalogPackNoMaps => "This download brings no textures",
+        "Esta descarga no trae texturas";
+    CatalogPackBare => "{count} models without an image of their own",
+        "{count} modelos sin imagen propia";
+    CatalogPreparingPack => "A 3ds Max in the background is preparing the models: {done} of {count}…",
+        "Un 3ds Max en segundo plano está preparando los modelos: {done} de {count}…";
+    CatalogMore => "…and {count} more.",
+        "…y {count} más.";
+    ReasonEngine => "That renderer must be installed to leave the model in it.",
+        "Hace falta tener instalado ese motor para dejar el modelo en él.";
+    ReasonLibrary => "The pack's materials do not match this model.",
+        "Los materiales del pack no corresponden a este modelo.";
     CatalogNeedName => "Write the model's name.",
         "Escribe el nombre del modelo.";
     CatalogNeedFolder => "Choose in the tree the folder to save it in.",
@@ -303,32 +361,20 @@ texts! {
         "Usar el de la escena";
     MakeNew => "Bring in a new one",
         "Meter uno nuevo";
-    EngineScene => "The scene's",
-        "El de la escena";
     ResHighest => "Highest",
         "La más alta";
     ResLowest => "Lowest",
         "La más baja";
-    OptDisplacement => "Displacement on",
-        "Desplazamiento activado";
     OptBalls => "Show as balls",
         "Ver como bolas";
     OptOnlyLibraries => "Only .mat libraries",
         "Solo bibliotecas .mat";
     OptOnlySized => "Only with a known size",
         "Solo con medida conocida";
-    OptRole => "Load as",
-        "Cargar como";
-    RoleAuto => "By its name",
-        "Según el nombre";
     RoleColor => "Colour (sRGB)",
         "Color (sRGB)";
     RoleData => "Data (linear)",
         "Datos (lineal)";
-    OptMapping => "Mapping",
-        "Mapeado";
-    MapUv => "The object's UV",
-        "UV del objeto";
     OptLight => "Light",
         "Luz";
     LightDay => "Day",
@@ -337,8 +383,8 @@ texts! {
         "Noche";
     DepthAuto => "Automatic",
         "Automático";
-    HintMaterials => "Drag a material onto an object in 3ds Max to put it there, with the mapping and the size it has here, or onto the Slate editor. Select several (Ctrl, Shift) to take them to Slate at once.",
-        "Arrastra un material sobre un objeto de 3ds Max para ponérselo, con el mapeado y las medidas que tenga aquí, o sobre el editor Slate. Selecciona varios (Ctrl, Shift) para llevarlos a Slate a la vez.";
+    HintMaterials => "Drag a material onto an object in 3ds Max to put it there, with its size and what is lit in the bar, or onto the Slate editor. Select several (Ctrl, Shift) to take them to Slate at once.",
+        "Arrastra un material sobre un objeto de 3ds Max para ponérselo, con sus medidas y lo que esté encendido en la barra, o sobre el editor Slate. Selecciona varios (Ctrl, Shift) para llevarlos a Slate a la vez.";
     HintTextures => "Drag one or several textures onto the Slate editor to have them as maps, or onto an object to make it a quick material.",
         "Arrastra una o varias texturas sobre el editor Slate para tenerlas como mapas, o sobre un objeto para crearle un material rápido.";
     HintInteriors => "Drag a room onto a window (a plane or a box) in 3ds Max. Dropped where there is nothing, the window's plane is made with its size.",
@@ -630,8 +676,8 @@ texts! {
         "Se ha quitado el puente de {max}.";
     BridgeNoMax => "No 3ds Max 2025 or later was found on this computer.",
         "No se encuentra 3ds Max 2025 o posterior en este equipo.";
-    WsWhat => "If several of you work with one library, choose the same folder of the server: the tabs and their folders, the hidden folders, the folder icons, the sizes and mapping of each material and the preview settings are kept there, and the whole team sees them. What is yours (favourites, thumbnail size) stays on your computer.",
-        "Si trabajáis varios con la misma biblioteca, elegid todos la misma carpeta del servidor: las pestañas y sus carpetas, las carpetas ocultas, los iconos de carpeta, las medidas y el mapeado de cada material y los ajustes de preview se guardan ahí y los ve todo el equipo. Lo tuyo (favoritos, tamaño de miniatura) se queda en tu equipo.";
+    WsWhat => "If several of you work with one library, choose the same folder of the server: the tabs and their folders, the hidden folders, the folder icons, the sizes of each material and the preview settings are kept there, and the whole team sees them. What is yours (favourites, thumbnail size) stays on your computer.",
+        "Si trabajáis varios con la misma biblioteca, elegid todos la misma carpeta del servidor: las pestañas y sus carpetas, las carpetas ocultas, los iconos de carpeta, las medidas de cada material y los ajustes de preview se guardan ahí y los ve todo el equipo. Lo tuyo (favoritos, tamaño de miniatura) se queda en tu equipo.";
     WsAlone => "Only on this computer",
         "Solo en este equipo";
     WsShared => "In a shared folder",
@@ -690,16 +736,6 @@ texts! {
         "Generar previews: del modelo seleccionado con lo que tengas en 3ds Max, o de muchos en segundo plano";
     RelinkTip => "Find lost textures and files: in the scene, or inside the .max of the library",
         "Buscar texturas y archivos perdidos: en la escena, o dentro de los .max de la biblioteca";
-    FilterAll => "All",
-        "Todos";
-    FilterAllTip => "Every renderer",
-        "Todos los motores";
-    FilterEngineTip => "Only those with a version of this renderer",
-        "Solo los que tienen versión de este motor";
-    FilterScene => "Scene's renderer",
-        "Motor de la escena";
-    FilterSceneTip => "Only those with a version of the renderer of the connected 3ds Max",
-        "Solo los que tienen versión del motor del 3ds Max conectado";
     FilterWarn => "With warnings",
         "Con avisos";
     FilterWarnTip => "Only those with files not found (of the ones looked at so far)",
@@ -852,18 +888,30 @@ texts! {
         "Bolas";
     ChipSized => "With a size",
         "Con medidas";
-    ChipDisplacement => "Displacement",
-        "Desplazamiento";
-    TipEngine => "The renderer the material or map is made with in 3ds Max",
-        "Con qué motor se crea el material o el mapa en 3ds Max";
     TipResolution => "Which resolution is loaded when there are several (if there is not that one, the nearest)",
         "Qué resolución se carga cuando hay varias (si no hay esa, la más cercana)";
     TipDepth => "How deep the room is, against the width of the window. Automatic: that of the sample scenes.",
         "Profundidad de la habitación respecto al ancho de la ventana. Automático: la de las escenas de ejemplo.";
-    TipMapping => "The object's UV: the mapping is not touched. Real World: X × Y with a real-size UVW Map. UVW Map: a box of X × Y × Z. Triplanar: without UV, tiles of X.",
-        "UV del objeto: no toca el mapeado. Real World: X × Y con un UVW Map a tamaño real. UVW Map: caja de X × Y × Z. Triplanar: sin UV, con baldosas de X.";
-    TipSizeSelect => "Select one material to write its size and mapping.",
-        "Selecciona un material para escribir sus medidas y su mapeado.";
+    TipSizeSelect => "Select one material to write its size. Y and Z follow X while it has the proportions of the image.",
+        "Selecciona un material para escribir sus medidas. Y y Z siguen a X mientras tenga las proporciones de la imagen.";
+    TipReal => "Real World: the maps with their real size, X × Y, and a UVW Map with Real-World Map Size on the object.",
+        "Real World: los mapas con su tamaño real, X × Y, y un UVW Map con Real-World Map Size en el objeto.";
+    TipTriplanar => "Triplanar: needs no UV, and rules in the render. The object gets a UVW Map that shows its size in the viewport.",
+        "Triplanar: no necesita UV y es el que manda en el render. El objeto lleva un UVW Map que enseña su tamaño en el visor.";
+    TipUvw => "UVW Map: a box of X × Y × Z on the object. It is the same modifier as Real World: one turns the other off.",
+        "UVW Map: una caja de X × Y × Z en el objeto. Es el mismo modificador que Real World: uno apaga el otro.";
+    TipRandomize => "Every map goes through a UVW Randomizer: each element of the mesh takes another part of the texture.",
+        "Todos los mapas pasan por un UVW Randomizer: cada elemento de la malla coge otra parte de la textura.";
+    TipMultimap => "Every map goes through a MultiMap: each element of the mesh changes a little in hue (0.5 %) and gamma (1 %).",
+        "Todos los mapas pasan por un MultiMap: cada elemento de la malla cambia un poco de tono (0,5 %) y gamma (1 %).";
+    MaxEngines => "Renderers of the models",
+        "Motores de los modelos";
+    MaxEnginesHint => "Only models with a version of those ticked are shown. With one alone, the cards carry no logo.",
+        "Solo se ven los modelos con versión de los marcados. Con uno solo, las tarjetas no llevan logo.";
+    MaxEnginesOther => "Others, or not recognised",
+        "Otros o sin reconocer";
+    ImpResolution => "Resolution of materials",
+        "Resolución de los materiales";
     CapLibrary => ".mat library",
         "Biblioteca .mat";
     CapTexture => "Texture",
@@ -876,8 +924,8 @@ texts! {
         "Resoluciones";
     RoomPlane => "Making the window makes a plane of that size; on your own planes or boxes the shader adapts itself.",
         "Al crear la ventana se hace un plano de ese tamaño; en tus planos o cajas el shader se adapta solo.";
-    ShapeSquare => "Square: triplanar works",
-        "Cuadrada: vale el triplanar";
+    ShapeSquare => "Square",
+        "Cuadrada";
     ShapeWide => "Wider than tall",
         "Más ancha que alta";
     ShapeTall => "Taller than wide",
@@ -924,6 +972,18 @@ texts! {
         "Carpetas de «{name}»";
     SetRowsHint => "The ticked rows are shown above the folder tree.",
         "Las filas marcadas se ven arriba del árbol de carpetas.";
+    SetPicksHint => "Open a folder with its arrow and untick what you do not want in this tab. New folders come ticked.",
+        "Abre una carpeta con su flecha y desmarca lo que no quieras en esta pestaña. Las carpetas nuevas salen marcadas.";
+    SetShowAll => "Show all",
+        "Ver todas";
+    SetShowNone => "Hide all",
+        "Ocultar todas";
+    SetNoSubfolders => "There are no folders inside.",
+        "No tiene carpetas dentro.";
+    SetHiddenCount => "{count} hidden",
+        "{count} ocultas";
+    SetAdopted => "«{name}» takes the place of {count} folders of this tab that are inside it. The tab shows the same: the rest of its folders is unticked.",
+        "«{name}» sustituye a {count} carpetas de esta pestaña que están dentro de ella. La pestaña enseña lo mismo: el resto de sus carpetas queda sin marcar.";
     SetNoTabs => "Make a tab to add folders to it.",
         "Crea una pestaña para añadirle carpetas.";
     SetLostFolder => "The folders in this colour cannot be reached now.",

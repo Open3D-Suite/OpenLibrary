@@ -19,6 +19,8 @@ pub const PORTS: std::ops::RangeInclusive<u16> = 47820..=47829;
 pub const PROTOCOL: u64 = 3;
 /// The bridge's protocol that puts an HDRI as the environment (`set_environment`).
 pub const PROTOCOL_ENVIRONMENT: u64 = 4;
+/// The one that lays materials in several ways at once, and takes `randomize` and `multimap`.
+pub const PROTOCOL_LAYING: u64 = 5;
 const TOKEN_FILE: &str = "bridge-token";
 
 /// What went wrong with a request.
@@ -141,10 +143,11 @@ pub fn choose_file(asset: &Asset, engine: Engine, detect: impl Fn(&Path) -> Engi
     Some((first.0, first.1, false))
 }
 
-/// Where 3ds Max looks for the textures of a merged model that are not where it says: the model's folder, the
-/// texture folders at the root of the library, and the person's own.
+/// Where 3ds Max looks for the textures of a merged model that are not where it says: the model's folder, the maps
+/// beside it, the texture folders at the root of the library, and the person's own.
 pub fn relink_dirs(asset: &Asset, roots: &[PathBuf], extra: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = vec![asset.folder.clone()];
+    out.extend(crate::missing::maps_beside(&asset.folder, roots));
     for root in roots {
         for sub in ["maps", "Maps", "textures", "Textures", "tex"] {
             let candidate = root.join(sub);

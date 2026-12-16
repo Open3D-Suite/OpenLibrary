@@ -102,7 +102,7 @@ fn asset_id(key: &str) -> String {
 
 impl OpenLibraryApp {
     fn id_of(&self, asset: &Asset) -> String {
-        asset_id(&self.favorite_key(&asset.key()))
+        asset_id(&self.favorite_key(&asset.key()).stored)
     }
 
     /// Asks the scene whether it has a model; `None` when the bridge is too old to say.

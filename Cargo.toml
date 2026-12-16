@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "openlibrary"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2024"
 description = "A library of 3D models, materials and textures for 3ds Max"
 license = "GPL-3.0-or-later"
@@ -27,8 +27,10 @@ eframe = { version = "0.37", default-features = false, features = ["default_font
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "webp", "tiff", "tga", "exr", "hdr"] }
 # Decodes a large JPEG at a fraction of its size, for the thumbnails.
 jpeg-decoder = { version = "0.3", default-features = false }
-# Opens the streams that 3ds Max compresses when it saves with "Compress on Save".
+# These two open the streams that 3ds Max compresses when it saves with "Compress on Save": gzip in the older
+# versions, zstd in the newer ones.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 # The file and folder dialogs of Windows.
 rfd = { version = "0.15", default-features = false }
 

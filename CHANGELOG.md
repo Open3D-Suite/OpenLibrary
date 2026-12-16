@@ -2,6 +2,63 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
+## 0.1.8 — 2026-12-16
+
+- **A new bar in Materials, the same for every material.** *Real World*, *Triplanar* and *UVW Map* are three buttons:
+  what is lit is what every material you drag goes with, until you change it. Triplanar goes with either of the others:
+  with Real World, the maps keep their real size and the triplanar, which rules, lays them. With none lit, the
+  material uses the UV of the object. The three drop-downs and *Displacement* are gone: the material is made for the
+  renderer of the scene, and a displacement map comes wired but off.
+- **Randomize and MultiMap.** Lit, every map of the material goes through a UVW Randomizer (each element of the mesh
+  takes another part of the texture) and a MultiMap (a little hue and gamma by element). In V-Ray, its UVW Randomizer
+  and MultiSubTex.
+- **X, Y and Z at the left of the bar**, for the selected material. Y and Z follow X while the size has the proportions
+  of the image.
+- **The size of a triplanar, seen in the viewport.** An object with a triplanar material gets a UVW Map whose size is
+  tied to it: change the size in the material and the modifier changes too, without an interactive render. The colour
+  map is the one shown.
+- **Choose the renderers of your models**, in *Settings › 3ds Max*: Corona, V-Ray, FStorm, Arnold, others. Only models
+  with a version of those ticked are shown and counted. With one alone, the cards carry no logo. They replace the
+  first five buttons of Models.
+- **Models made for Arnold are recognised.**
+- **Textures and Parallax with fewer options.** Textures go to 3ds Max as they are, with no bar, like the HDRIs;
+  Parallax keeps the light and the depth. The resolution of materials is now in *Settings › Import*.
+- **3ds Max needs the new bridge for materials**: install it from the notice, and restart 3ds Max.
+- **Choose which folders of a tab are shown.** In *Settings › Tabs*, each folder has an arrow that opens what is inside,
+  with ticks: untick what you do not want in that tab, at any depth. One folder (`Textures`) is then enough, instead of
+  adding the makers one by one, and each tab may show other parts of it. What is hidden is not read either. *Hide this folder*, in the menu of the tree, is now for that tab alone. The choice is the team's, with
+  a shared workspace: update OpenLibrary in every computer before using it.
+- **Adding the folder above replaces those inside it.** The tab goes on showing the same: what was not in it is left
+  unticked. Favourites, sizes and mapping of each material are kept, and what was already read is not read again.
+- **The tree of folders opens as you left it**, in every tab. Folders started closed in some tabs and open in others,
+  depending on how many the settings had.
+- **Packs in Catalogue.** A download with several models (a volume of trees, a set of chairs) is recognised, and each
+  model goes to the library with its own name and its own picture, all in one folder, with the textures of them all
+  once in `Maps` beside. The folder is proposed like the ones next to it (`VOL.046` beside `VOL.045`). Repeated
+  pictures, catalogue sheets and files for other programs are left out. Untick *Several models* to make versions of
+  one model with all the `.max`, as until now.
+- **A pack in Corona, in V-Ray or in both.** You choose, and see the size before saving. A version the pack does not
+  have as a `.max` is made by a 3ds Max in the background with the materials its maker left in a `.mat` library, or
+  with the Corona Converter when there is none. With both, each model is one card, and the one of your renderer comes
+  in.
+- **Archives inside a download are opened too.** A `.rar` with several `.7z` inside no longer looks empty.
+- **Maps kept beside a volume are found.** In a pack left as it came, with the `.max` in one folder and the textures in
+  another one next to it (`VOL.100\V100_Maps`), OpenLibrary said that the maps were missing, and models came in
+  without them.
+- **The renderer of scenes compressed by recent versions of 3ds Max.** With *Compress on Save* on, 3ds Max 2026 writes
+  in a new way, and those models had no renderer badge. The first time it opens, OpenLibrary reads the renderers again.
+- **Smaller files.** The `.max` that Catalogue prepares are saved compressed, also when your 3ds Max does not do it;
+  your settings are not changed.
+- **What went wrong in Catalogue can be read.** The notices after saving were cut in the bar at the top.
+- **A folder opened in Catalogue is only copied.** Its files are never moved from where you have them.
+- **After relinking, remove at once what you do not want.** When *Relink › Inside the .max…* ends and something is
+  still lost, a window tells what it is, by type (`.cube`, `.hdr`, checker, `.jpg`...), with how many of each and
+  their names. Tick the types you do not want and they are removed from all those `.max` in one go, by a 3ds Max in
+  the background; `.cube`, `.hdr` and checkers come ticked. *See the list* goes through them one by one. The
+  Python version had this question, and the new one had lost it.
+- **Stopping a job that writes in your `.max` files leaves none half done.** Cancelled, or closing OpenLibrary, it
+  ends the file it is at and stops there.
+
 ## 0.1.7 — 2026-12-04
 
 - **The "garbage collection" error after a long session: found and fixed.** Each model put into the scene left

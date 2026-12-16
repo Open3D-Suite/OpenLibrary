@@ -143,8 +143,8 @@ pub enum TreeAction {
     NewFolder(PathBuf),
 }
 
-/// A folder's icon and menu come from the settings; without them there are none.
-type Marks<'a> = Option<(&'a Settings, Language)>;
+/// A folder's icon and menu come from the settings, and from the tab; without them there are none.
+type Marks<'a> = Option<(&'a Settings, usize, Language)>;
 
 /// Draws the tree; `true` when a folder was chosen.
 pub fn show(ui: &mut egui::Ui, id: &str, folders: &[Folder], expanded: &mut HashSet<String>, filter: &str, chosen: &mut Option<PathBuf>) -> bool {
@@ -192,7 +192,7 @@ fn draw(
                 } else {
                     ui.allocate_exact_size(egui::Vec2::splat(18.0), egui::Sense::hover());
                 }
-                if let Some((settings, _)) = marks {
+                if let Some((settings, ..)) = marks {
                     let (icon, color) = foldericons::mark(settings, &folder.key);
                     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
                     let color = color.and_then(foldericons::color).unwrap_or(ui.visuals().weak_text_color());
@@ -216,9 +216,9 @@ fn draw(
                 if response.clicked() {
                     done = Some(Done::Chosen(folder.path.clone()));
                 }
-                if let Some((settings, lang)) = marks {
+                if let Some((settings, tab, lang)) = marks {
                     response.context_menu(|ui| {
-                        if let Some(chosen) = menu(ui, folder, settings, lang) {
+                        if let Some(chosen) = menu(ui, folder, (settings, tab), lang) {
                             done = Some(chosen);
                             ui.close();
                         }
@@ -228,11 +228,11 @@ fn draw(
         }
         // the menu of the tree itself, where there are no folders
         let rest = ui.available_rect_before_wrap();
-        if let Some((settings, lang)) = marks
+        if let Some((settings, tab, lang)) = marks
             && rest.height() > 8.0
         {
             ui.interact(rest, ui.scope_id().with("tree-rest"), egui::Sense::click()).context_menu(|ui| {
-                if let Some(chosen) = common_menu(ui, settings, lang) {
+                if let Some(chosen) = common_menu(ui, (settings, tab), lang) {
                     done = Some(chosen);
                     ui.close();
                 }
@@ -243,9 +243,9 @@ fn draw(
 }
 
 /// What the menu has wherever it is opened.
-fn common_menu(ui: &mut egui::Ui, settings: &Settings, lang: Language) -> Option<Done> {
+fn common_menu(ui: &mut egui::Ui, (settings, tab): (&Settings, usize), lang: Language) -> Option<Done> {
     let mut done = None;
-    let (names, paths) = settings.hidden();
+    let (names, paths) = settings.hidden_in(tab);
     if !names.is_empty() || !paths.is_empty() {
         let text = crate::texts::fill(Text::FoldersHidden.get(lang), &[("count", &(names.len() + paths.len()))]);
         ui.menu_button(text, |ui| {
@@ -278,7 +278,7 @@ fn common_menu(ui: &mut egui::Ui, settings: &Settings, lang: Language) -> Option
     done
 }
 
-fn menu(ui: &mut egui::Ui, folder: &Folder, settings: &Settings, lang: Language) -> Option<Done> {
+fn menu(ui: &mut egui::Ui, folder: &Folder, (settings, tab): (&Settings, usize), lang: Language) -> Option<Done> {
     ui.set_min_width(240.0);
     let mut done = None;
     ui.menu_button(Text::FolderColor.get(lang), |ui| {
@@ -326,7 +326,7 @@ fn menu(ui: &mut egui::Ui, folder: &Folder, settings: &Settings, lang: Language)
     if folder.kids && ui.button(Text::FolderOpenInside.get(lang)).clicked() {
         done = Some(Done::OpenInside(folder.path.clone()));
     }
-    common_menu(ui, settings, lang).or(done)
+    common_menu(ui, (settings, tab), lang).or(done)
 }
 
 /// A row above the folders.
@@ -342,8 +342,10 @@ fn special(ui: &mut egui::Ui, on: bool, name: &str, count: usize) -> bool {
 /// The tree at the left of a tab: the favourites, everything, and the folders.
 #[derive(Default)]
 pub struct SideTree {
+    /// The tab it is of.
+    pub tab: usize,
     pub folders: Vec<Folder>,
-    pub expanded: HashSet<String>,
+    expanded: HashSet<String>,
     /// The folder shown; `None` for everything.
     pub folder: Option<PathBuf>,
     /// The favourites are shown.
@@ -357,10 +359,18 @@ pub struct Changed {
     pub shown: bool,
     /// The settings: what is hidden, or the icons.
     pub settings: bool,
+    /// Folders were opened or closed, which the settings remember.
+    pub open: bool,
     pub action: Option<TreeAction>,
 }
 
 impl SideTree {
+    /// The tree of a tab, open as it was left.
+    pub fn new(settings: &Settings, tab: usize) -> Self {
+        let favorites = crate::favorites::tab_view(settings.libraries().get(tab)).opens_favorites;
+        Self { tab, expanded: settings.tree_open(tab), favorites, ..Self::default() }
+    }
+
     /// Draws it. `counts`: how many favourites there are, and how many items.
     pub fn show(&mut self, ui: &mut egui::Ui, id: &str, settings: &mut Settings, lang: Language, view: TabView, counts: (usize, usize)) -> Changed {
         let mut out = Changed::default();
@@ -370,7 +380,13 @@ impl SideTree {
         if view.all && special(ui, !self.favorites && self.folder.is_none(), Text::AllFolders.get(lang), counts.1) {
             (self.favorites, self.folder, out.shown) = (false, None, true);
         }
-        match draw(ui, id, &self.folders, &mut self.expanded, "", self.folder.as_deref(), Some((settings, lang))) {
+        let open = self.expanded.len(); // a click opens or closes: it never leaves as many
+        let done = draw(ui, id, &self.folders, &mut self.expanded, "", self.folder.as_deref(), Some((settings, self.tab, lang)));
+        if self.expanded.len() != open {
+            settings.set_tree_open(self.tab, &self.expanded);
+            out.open = true;
+        }
+        match done {
             None => return out,
             Some(Done::Chosen(path)) => {
                 (self.favorites, self.folder, out.shown) = (false, Some(path), true);
@@ -378,6 +394,8 @@ impl SideTree {
             }
             Some(Done::CloseAll) => {
                 self.expanded.clear();
+                settings.set_tree_open(self.tab, &self.expanded);
+                out.open = true;
                 return out;
             }
             Some(Done::Reveal(path)) => {
@@ -389,17 +407,27 @@ impl SideTree {
                 let prefix = format!("{}\\", key.trim_end_matches('\\'));
                 let inside = |k: &String| *k == key || k.starts_with(&prefix);
                 self.expanded.extend(self.folders.iter().filter(|f| f.kids).map(|f| f.key.clone()).filter(inside));
+                settings.set_tree_open(self.tab, &self.expanded);
+                out.open = true;
                 return out;
             }
             Some(Done::Action(action)) => {
                 out.action = Some(action);
                 return out;
             }
-            Some(Done::Unhide(None)) => settings.show_hidden(None, None),
-            Some(Done::Unhide(Some(Hidden::Name(name)))) => settings.show_hidden(Some(&name), None),
-            Some(Done::Unhide(Some(Hidden::Path(path)))) => settings.show_hidden(None, Some(&path)),
+            Some(Done::Unhide(what)) => {
+                match what {
+                    None => settings.show_all_hidden(self.tab),
+                    Some(Hidden::Name(name)) => settings.show_hidden(Some(&name), None),
+                    Some(Hidden::Path(path)) => {
+                        settings.show_hidden(None, Some(&path));
+                        settings.set_tab_hidden(self.tab, &path, false);
+                    }
+                }
+                out.action = Some(TreeAction::Rescan); // the folders hidden in a tab are not read
+            }
             Some(Done::Mark(path, what, value)) => foldericons::set_mark(settings, &path, what, value),
-            Some(Done::Hide(path)) => settings.hide_path(&path),
+            Some(Done::Hide(path)) => settings.set_tab_hidden(self.tab, &path, true),
             Some(Done::HideName(name)) => settings.hide_name(&name),
         }
         out.settings = true;

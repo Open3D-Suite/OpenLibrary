@@ -422,11 +422,11 @@ def _engine(engine):
 
 
 def _mapping(mapping):
-    return mapping if mapping in ("uv", "uvw", "realworld", "triplanar") else "uv"
+    return mapping if mapping in ("uv", "uvw", "realworld", "triplanar", "triplanar_real") else "uv"
 
 
 def _tex_mapping(mapping):
-    return mapping if mapping in ("triplanar", "realworld") else "uv"
+    return mapping if mapping in ("triplanar", "triplanar_real", "realworld") else "uv"
 
 
 def _xyz(size):
@@ -453,7 +453,7 @@ def _result(text):
 
 def _put(mats, target, mapping, size):
     """Assigns, or takes to Slate. The mapping box is only added to objects, never in Slate."""
-    mode = {"uvw": "box", "realworld": "realworld"}.get(mapping, "") if target != "slate" else ""
+    mode = {"uv": "", "uvw": "box", "realworld": "realworld"}.get(mapping, "triplanar") if target != "slate" else ""
     result = _result(rt.olib_putMaterials(_mxs_array(mats), target, mode, *_xyz(size)))
     rt.redrawViews()
     return result
@@ -469,7 +469,7 @@ def check_drop(target="cursor", names=()):
     }
 
 
-def _pbr(name, maps, engine, mapping, size, displacement, existing):
+def _pbr(name, maps, engine, mapping, size, randomize, multimap, existing):
     """The material asked for: the one the scene has by that name (existing "use") or a new one."""
     name = _name(name)
     if existing == "use":
@@ -481,7 +481,9 @@ def _pbr(name, maps, engine, mapping, size, displacement, existing):
         raise RuntimeError("The material has no maps.")
     spec = "|".join("%s=%s" % item for item in maps.items())
     x, y, _z = _xyz(size)
-    return rt.olib_pbrMaterial(name, _engine(engine), spec, _tex_mapping(mapping), x, y, bool(displacement))
+    return rt.olib_pbrMaterial(
+        name, _engine(engine), spec, _tex_mapping(mapping), x, y, bool(randomize), bool(multimap)
+    )
 
 
 def apply_material(
@@ -490,25 +492,27 @@ def apply_material(
     engine="auto",
     mapping="uv",
     size=(100, 100),
-    displacement=False,
+    randomize=False,
+    multimap=False,
     target="selection",
     existing="new",
     routed=False,
 ):
-    """Makes the material and deals it out. mapping: "uv", "uvw" (a box of X, Y, Z cm), "realworld" or "triplanar".
-    routed: check_drop has looked at the target already (the mouse is not looked at again)."""
+    """Makes the material and deals it out. mapping: "uv", "uvw" (a box of X, Y, Z cm), "realworld", "triplanar" or
+    "triplanar_real" (the two last at once). randomize, multimap: every map goes through a UVW randomizer, through a
+    MultiMap. routed: check_drop has looked at the target already (the mouse is not looked at again)."""
     target = target if routed and target in TARGETS else _route(target)
     mapping = _mapping(mapping)
     focus_max()
     with _undo("OpenLibrary: material " + _name(name)):
-        material = _pbr(name, maps, engine, mapping, size, displacement, existing)
+        material = _pbr(name, maps, engine, mapping, size, randomize, multimap, existing)
         if target == "slate":
             added = int(rt.olib_slateShow(_mxs_array([material])))
             return {"where": "slate", "count": 1, "name": str(material.name), "added": added}
         return _put([material], target, mapping, size)
 
 
-def apply_materials(items, engine="auto", displacement=False, existing="use"):
+def apply_materials(items, engine="auto", randomize=False, multimap=False, existing="use"):
     """Several materials to Slate. items: [{"name", "maps", "mapping", "size"}]. Those the scene has by that name
     are looked for and selected (existing "use")."""
     if not isinstance(items, list) or not items:
@@ -522,7 +526,8 @@ def apply_materials(items, engine="auto", displacement=False, existing="use"):
                 engine,
                 _mapping(item.get("mapping")),
                 item.get("size"),
-                displacement,
+                randomize,
+                multimap,
                 existing,
             )
             for item in items[:60]
@@ -558,7 +563,7 @@ def add_textures(files, roles=None, engine="auto", mapping="uv", size=(100, 100)
     if target != "slate":
         channel = "normal" if roles[0] == "normal" else "color"
         name = os.path.splitext(os.path.basename(files[0]))[0]
-        return apply_material(name, {channel: files[0]}, engine, mapping, size, False, target, routed=True)
+        return apply_material(name, {channel: files[0]}, engine, mapping, size, target=target, routed=True)
     focus_max()
     eng = _engine(engine)
     x, y, _z = _xyz(size)
