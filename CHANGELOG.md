@@ -4,6 +4,26 @@ What changed for users in each version of OpenLibrary, newest first.
 
 ## In development
 
+- **A new bar in Materials, the same for every material.** *Real World*, *Triplanar* and *UVW Map* are three buttons:
+  what is lit is what every material you drag goes with, until you change it. Triplanar goes with either of the others:
+  with Real World, the maps keep their real size and the triplanar, which rules, lays them. With none lit, the
+  material uses the UV of the object. The three drop-downs and *Displacement* are gone: the material is made for the
+  renderer of the scene, and a displacement map comes wired but off.
+- **Randomize and MultiMap.** Lit, every map of the material goes through a UVW Randomizer (each element of the mesh
+  takes another part of the texture) and a MultiMap (a little hue and gamma by element). In V-Ray, its UVW Randomizer
+  and MultiSubTex.
+- **X, Y and Z at the left of the bar**, for the selected material. Y and Z follow X while the size has the proportions
+  of the image.
+- **The size of a triplanar, seen in the viewport.** An object with a triplanar material gets a UVW Map whose size is
+  tied to it: change the size in the material and the modifier changes too, without an interactive render. The colour
+  map is the one shown.
+- **Choose the renderers of your models**, in *Settings › 3ds Max*: Corona, V-Ray, FStorm, Arnold, others. Only models
+  with a version of those ticked are shown and counted. With one alone, the cards carry no logo. They replace the
+  first five buttons of Models.
+- **Models made for Arnold are recognised.**
+- **Textures and Parallax with fewer options.** Textures go to 3ds Max as they are, with no bar, like the HDRIs;
+  Parallax keeps the light and the depth. The resolution of materials is now in *Settings › Import*.
+- **3ds Max needs the new bridge for materials**: install it from the notice, and restart 3ds Max.
 - **Choose which folders of a tab are shown.** In *Settings › Tabs*, each folder has an arrow that opens what is inside,
   with ticks: untick what you do not want in that tab, at any depth. One folder (`Textures`) is then enough, instead of
   adding the makers one by one, and each tab may show other parts of it. What is hidden is not read either. *Hide this folder*, in the menu of the tree, is now for that tab alone. The choice is the team's, with

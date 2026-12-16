@@ -45,6 +45,8 @@ Update it in the same commit as a change that makes it old.
 - `src/app/frame.rs` (header, status bar), `src/app/gallery.rs` (title, filters, cards, their menu),
   `src/app/inspector.rs` (the panel of the selected model), `src/app/merge.rs` (the menu after a drop, the questions,
   models one after another).
+- Renderers shown (`settings::ENGINES`, personal, ticked in *Settings › 3ds Max*): `of_engines` filters the cards and the
+  counts of the tree, `told_engines` gives the logos, and `sweep_engines` reads on a thread those not known yet.
 - `src/badges.rs`: what is drawn over the images: renderers, warning, maps, shape, the material ball.
 - `src/kit.rs`: the look (colours of both modes, fonts of Windows, icons) and the widgets: `button`, `chip`, `tab`...
 - `src/app/work.rs`: the window's batches (previews, model data) and what opens the two windows below.
@@ -64,7 +66,9 @@ Update it in the same commit as a change that makes it old.
 - `src/platform.rs`: every call to Windows but one.
 - `src/maxfile.rs`: reads a `.max` without 3ds Max (compound file): its renderer (`detect_engine`), the viewport
   capture 3ds Max saved in it (`embedded_thumbnail`) and its external files (`read_assets`); `EngineCache`
-  keeps each file's renderer by date and size in `engines-3.json` of the data folder (scenes saved with "Compress on Save" have gzip streams, `unpacked`, or zstd ones named `<name>_Compressed`, `opened`: 3ds Max 2026 writes the second).
+  keeps each file's renderer by date and size in `engines-4.json` of the data folder (scenes saved with "Compress on Save" have gzip streams, `unpacked`, or zstd ones named `<name>_Compressed`, `opened`: 3ds Max 2026 writes the second).
+  The file's name changes when scenes are read in another way. Arnold is told only by its materials and lights: it is
+  the renderer of every new scene.
 - `src/library.rs`: the index of a library (`LibraryIndex`): assets by engine suffix (`split_engine_suffix`), their
   previews, a cache per set of roots (`cache_name`) and a scan that lists again only the folders whose date changed;
   `hidden_folders` for the folders not shown.
@@ -116,9 +120,17 @@ Update it in the same commit as a change that makes it old.
   `build_textures`, and `SurfaceIndex` with its cache (`surf_*.json`), which also keeps the pixels of the colour maps.
   A tab without a cache takes what those of others know of its folders (`load_from_others`).
 - `src/interiors.rs`: the wParallax and ShadersBOX rooms (`build_interiors`).
-- `src/surface_prefs.rs`: the size and the mapping remembered of each material (keys relative to the root folder,
+- `src/surface_prefs.rs`: the size remembered of each material (keys relative to the root folder,
   `stored_key`, a `favorites::Key`: one written with the root above or inside is found too, as the folders of a tab may
-  change), the options of those tabs, and the arguments of the bridge's commands.
+  change), the options of those tabs, and the arguments of the bridge's commands. `Laying` is the bar of Materials, the
+  same for every material: `mapping` gives `uv`, `uvw`, `realworld`, `triplanar` or `triplanar_real` (maps at their
+  real size inside a triplanar of scale 1: both scales at once would apply twice; also for a texture that is not
+  square). `surface_mapping`, the mapping by material of 0.1.7, is kept in the settings and not read.
+- `bridge/olib_bridge/olib_materials.ms`: `olib_pbrMaterial`. In Corona each map goes bitmap → randomizer → triplanar →
+  MultiMap (`olib_coronaChain`), nodes shared by all the maps through `MultiOutputChannelTexmapToTexmap`; in V-Ray the
+  randomizer is the `mapSource` of the bitmap or the triplanar, and a MultiSubTex goes after each map. `olib_fitUvw`
+  puts the modifier "OpenLibrary UVW"; with a triplanar its box shares the controller of the triplanar's size, so that
+  the viewport follows the material. Protocol 5 (`PROTOCOL_LAYING`).
 - `src/ui_surfaces.rs`: `SurfacePanel`, the tabs of materials, textures and interiors; a drop asks `check_drop` first.
 - `src/foldertree.rs`: the tree of folders: `SideTree` (the tabs, with favourites, counts, icons and its menu) and
   `show` (the catalogue). The folders left open are kept by tab in `tree_open` of the settings (the first

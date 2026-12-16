@@ -4,7 +4,7 @@
     Everything that touches the scene lives here. The bridge (Python) calls these global functions with
     positional arguments. Every global starts with olib_.
 
-    olib_sceneEngine()                                              -> "corona" | "vray" | "fstorm" | "other"
+    olib_sceneEngine()                                              -> "corona" | "vray" | "fstorm" | "arnold" | "other"
     olib_merge f name group layerMode objDups mtlDups lights cameras  -> #(nodes)
     olib_place nodes onSurface multi                                -> #(placed nodes)
     olib_mergeProxy f name proxyDir mode engine layerMode mtlDups display -> #(nodes)
@@ -43,6 +43,7 @@ fn olib_sceneEngine =
     if matchPattern n pattern:"*corona*" then "corona"
     else if (matchPattern n pattern:"*v_ray*") or (matchPattern n pattern:"*vray*") then "vray"
     else if matchPattern n pattern:"*fstorm*" then "fstorm"
+    else if matchPattern n pattern:"*arnold*" then "arnold"
     else "other"
 )
 

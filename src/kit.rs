@@ -306,10 +306,27 @@ pub fn icon_button(ui: &mut Ui, icon: &str, tip: &str, on: bool) -> Response {
 /// A small switch, for filters.
 pub fn chip(ui: &mut Ui, text: &str, on: bool) -> Response {
     let p = pal(ui);
+    chip_in(ui, text, on, (p.text, p.bg))
+}
+
+/// A chip in the colour of the app when it is on: something that is added to what is done.
+pub fn switch(ui: &mut Ui, text: &str, on: bool) -> Response {
+    let p = pal(ui);
+    chip_in(ui, text, on, (p.accent, p.accent_text))
+}
+
+/// How wide chips with these texts are, with the gaps between them.
+pub fn chips_width(ui: &Ui, texts: &[&str], gap: f32) -> f32 {
+    let width = |t: &str| ui.painter().layout_no_wrap(t.to_uppercase(), mono(11.0), Color32::PLACEHOLDER).size().x + 20.0;
+    texts.iter().map(|t| width(t) + gap).sum::<f32>() - gap
+}
+
+fn chip_in(ui: &mut Ui, text: &str, on: bool, (back, ink_on): (Color32, Color32)) -> Response {
+    let p = pal(ui);
     let galley = ui.painter().layout_no_wrap(text.to_uppercase(), mono(11.0), Color32::PLACEHOLDER);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 20.0, 24.0), Sense::click());
     let (fill, border, ink) = match (on, response.hovered()) {
-        (true, _) => (p.text, p.text, p.bg),
+        (true, _) => (back, back, ink_on),
         (false, true) => (p.surface_hi, p.border_hi, p.text),
         (false, false) => (Color32::TRANSPARENT, p.border, p.muted),
     };

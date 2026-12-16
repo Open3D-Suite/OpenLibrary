@@ -9,11 +9,12 @@ use crate::texts::{Text, fill};
 use crate::ui_settings::{Page, SettingsWindow};
 use eframe::egui::{self, Vec2};
 
-pub(super) fn engine_name(engine: Engine, other: &'static str) -> &'static str {
+pub(crate) fn engine_name(engine: Engine, other: &'static str) -> &'static str {
     match engine {
         Engine::Corona => "Corona",
         Engine::VRay => "V-Ray",
         Engine::FStorm => "FStorm",
+        Engine::Arnold => "Arnold",
         Engine::Other => other,
     }
 }

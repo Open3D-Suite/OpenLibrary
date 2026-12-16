@@ -168,6 +168,8 @@ pub fn engine_of(name: &str, detected: Engine) -> Engine {
         Engine::VRay
     } else if has(&["fstorm"]) {
         Engine::FStorm
+    } else if has(&["arnold"]) {
+        Engine::Arnold
     } else {
         Engine::Other
     }

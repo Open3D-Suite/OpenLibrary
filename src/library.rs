@@ -27,13 +27,14 @@ pub const IMAGE_EXTS: [&str; 7] = ["jpg", "jpeg", "png", "bmp", "tif", "tiff", "
 const SKIP_DIRS: [&str; 6] = ["_proxies", ".openlibrary", "$recycle.bin", "@eadir", "#recycle", "autobackup"];
 const PREVIEW_DIRS: [&str; 4] = ["previews", "preview", "_previews", "thumbs"];
 /// The engine suffixes of a file name, and the engine each one means.
-const SUFFIXES: [(&str, Engine); 6] = [
+const SUFFIXES: [(&str, Engine); 7] = [
     ("corona", Engine::Corona),
     ("cr", Engine::Corona),
     ("vray", Engine::VRay),
     ("v-ray", Engine::VRay),
     ("vr", Engine::VRay),
     ("fstorm", Engine::FStorm),
+    ("arnold", Engine::Arnold),
 ];
 const CACHE_VERSION: u32 = 1;
 

@@ -7,9 +7,12 @@ use crate::folder_picks::{self, FolderPicks};
 use crate::kit::{self, Kind};
 use crate::library::{is_under, norm_key};
 use crate::max_session::MaxSession;
+use crate::maxfile::Engine;
 use crate::open3d_settings::{self, Language};
 use crate::settings::workspace::{self, WORKSPACE_FILE, WsState};
 use crate::settings::{HIDDEN, KINDS, SHOW_MODES, Settings};
+use crate::surface_prefs;
+use crate::surfaces::Res;
 use crate::task::Task;
 use crate::texts::{Text, fill};
 use eframe::egui;
@@ -49,6 +52,9 @@ pub struct SettingsWindow {
     old_language: Option<Language>,
     targets: Vec<MaxTarget>,
     toolbar: bool,
+    /// The renderers whose models are shown, and the resolution materials go with.
+    engines: Vec<Engine>,
+    resolution: Res,
     remove: Option<MaxTarget>,
     /// The team's workspace would take the place of the person's tabs: asked first.
     ask_theirs: bool,
@@ -208,6 +214,8 @@ impl SettingsWindow {
             old_language: language,
             toolbar: targets.iter().all(MaxTarget::toolbar),
             targets,
+            engines: settings.engines(),
+            resolution: surface_prefs::resolution(settings),
             remove: None,
             ask_theirs: false,
             status: String::new(),
@@ -410,7 +418,7 @@ impl SettingsWindow {
     fn import(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         let t = |text: Text| text.get(lang);
-        let (map, relink) = (&mut self.import, &mut self.relink);
+        let (map, relink, resolution) = (&mut self.import, &mut self.relink, &mut self.resolution);
         // in two columns, so that it all fits without scrolling
         ui.columns(2, |columns| {
             let [left, right] = columns else { return };
@@ -458,6 +466,12 @@ impl SettingsWindow {
                 });
             });
             kit::group(right, t(Text::KindTextures), |ui| {
+                kit::field(ui, t(Text::ImpResolution), |ui| {
+                    let mut list = vec![(Res::Highest, t(Text::ResHighest)), (Res::Lowest, t(Text::ResLowest))];
+                    list.extend([(Res::K(8), "8K"), (Res::K(4), "4K"), (Res::K(2), "2K"), (Res::K(1), "1K")]);
+                    let combo = ui.scope(|ui| kit::combo(ui, "materials-resolution", &list, resolution));
+                    combo.response.on_hover_text(t(Text::TipResolution));
+                });
                 flag(ui, t(Text::ImpRelink), map, "relink_on_import", true);
                 ui.weak(t(Text::ImpDirs));
                 let mut list = list_of(map, "relink_dirs");
@@ -493,9 +507,31 @@ impl SettingsWindow {
         });
     }
 
+    /// The renderers whose models are shown.
+    fn engine_ticks(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
+        kit::group(ui, Text::MaxEngines.get(lang), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for engine in Engine::ALL {
+                    let name = crate::app::engine_name(engine, Text::MaxEnginesOther.get(lang));
+                    let mut on = self.engines.contains(&engine);
+                    let last = on && self.engines.len() == 1; // one is always left
+                    if ui.add_enabled(!last, egui::Checkbox::new(&mut on, name)).changed() {
+                        let ticked = |e: &Engine| if *e == engine { on } else { self.engines.contains(e) };
+                        self.engines = Engine::ALL.into_iter().filter(ticked).collect();
+                    }
+                    ui.add_space(10.0);
+                }
+            });
+            ui.weak(Text::MaxEnginesHint.get(lang));
+        });
+    }
+
     /// The bridge of each 3ds Max: what there is, and installing it or taking it out.
     fn max_page(&mut self, ui: &mut egui::Ui, max: &mut MaxSession) {
         let lang = self.lang;
+        self.engine_ticks(ui);
+        ui.add_space(6.0);
         ui.weak(self.t(Text::BridgeWhat));
         let mut action = None;
         kit::group(ui, "3ds Max", |ui| {
@@ -612,6 +648,8 @@ impl SettingsWindow {
         settings.data.insert("libraries".into(), Value::Array(self.libraries.iter().cloned().map(Value::Object).collect()));
         settings.data.insert("import".into(), Value::Object(self.import.clone()));
         settings.data.insert("preview".into(), Value::Object(self.preview.clone()));
+        settings.set_engines(&self.engines);
+        surface_prefs::set_resolution(settings, self.resolution);
         settings.data.insert("setup_done".into(), true.into());
         let saved = if moved { settings.set_workspace(new.as_deref(), theirs) } else { settings.save() };
         if let Err(error) = saved {

@@ -61,7 +61,25 @@ impl OpenLibraryApp {
 
     /// Whether a filter depends on what the background reads.
     pub(super) fn filters_need_files(&self) -> bool {
-        !matches!(self.option("filter_engine"), "" | "all") || self.flag("olib_filter_warn", false)
+        self.models.engines.len() < Engine::ALL.len() || self.flag("olib_filter_warn", false)
+    }
+
+    /// Whether a model has a version of the renderers ticked in the settings; one not read yet is shown.
+    pub(super) fn of_engines(&self, asset: &Asset) -> bool {
+        if self.models.engines.len() == Engine::ALL.len() {
+            return true;
+        }
+        let found = self.engines_of(asset);
+        found.is_empty() || found.iter().any(|e| e.is_none_or(|e| self.models.engines.contains(&e)))
+    }
+
+    /// The renderers told on a card: those ticked in the settings, and none when it is one alone.
+    fn told_engines(&self, asset: &Asset) -> Vec<Option<Engine>> {
+        let ticked = &self.models.engines;
+        if ticked.len() == 1 {
+            return Vec::new();
+        }
+        self.engines_of(asset).into_iter().filter(|e| e.is_none_or(|e| ticked.contains(&e))).collect()
     }
 
     fn filtered(&self) -> bool {
@@ -76,10 +94,6 @@ impl OpenLibraryApp {
             self.models.shown.clear();
             return;
         };
-        let engine = match self.option("filter_engine") {
-            "scene" => Some(self.scene_engine()).filter(|e| known(*e)),
-            key => Engine::from_key(key).filter(|e| known(*e)),
-        };
         let (warn, bare) = (self.flag("olib_filter_warn", false), self.flag("olib_filter_nopreview", false));
         let folder = self.models.side.folder.as_deref();
         let text = self.search.trim();
@@ -90,9 +104,7 @@ impl OpenLibraryApp {
         }
         let any = crate::favorites::any(&self.settings);
         let wanted = |asset: &Asset| {
-            engine.is_none_or(|e| self.engines_of(asset).contains(&Some(e)))
-                && (!bare || asset.preview.is_none())
-                && (!warn || asset.all_files().iter().any(|f| self.checks.warns(f)))
+            self.of_engines(asset) && (!bare || asset.preview.is_none()) && (!warn || asset.all_files().iter().any(|f| self.checks.warns(f)))
         };
         let roots = &index.roots;
         let favorite = |key: &str| any && crate::favorites::is_favorite(&self.settings, &crate::favorites::model_key(roots, key));
@@ -101,7 +113,8 @@ impl OpenLibraryApp {
             .filter(|r| !self.models.hidden.contains(&r.folder) && wanted(&r.asset))
             .map(|r| Shown { asset: r.asset.clone(), key: r.key.clone(), favorite: favorite(&r.key) })
             .collect();
-        let count = if any { index.rows().iter().filter(|r| !self.models.hidden.contains(&r.folder) && favorite(&r.key)).count() } else { 0 };
+        let counted = |r: &&crate::library::Row| !self.models.hidden.contains(&r.folder) && favorite(&r.key) && self.of_engines(&r.asset);
+        let count = if any { index.rows().iter().filter(counted).count() } else { 0 };
         if self.option("sort") == "recent" {
             shown.sort_by(|a, b| b.asset.mtime.total_cmp(&a.asset.mtime));
         }
@@ -257,24 +270,6 @@ impl OpenLibraryApp {
         ui.horizontal(|ui| {
             ui.set_height(28.0);
             ui.spacing_mut().item_spacing.x = 6.0;
-            let current = match self.option("filter_engine") {
-                "" => "all".to_string(),
-                key => key.to_string(),
-            };
-            let chips = [
-                ("all", self.t(Text::FilterAll), Text::FilterAllTip),
-                ("corona", "Corona", Text::FilterEngineTip),
-                ("vray", "V-Ray", Text::FilterEngineTip),
-                ("fstorm", "FStorm", Text::FilterEngineTip),
-                ("scene", self.t(Text::FilterScene), Text::FilterSceneTip),
-            ];
-            for (key, text, tip) in chips {
-                if kit::chip(ui, text, current == key).on_hover_text(self.t(tip)).clicked() {
-                    self.set("filter_engine", key);
-                    self.models.dirty = true;
-                }
-            }
-            kit::separator(ui);
             for (key, text, tip) in [
                 ("olib_filter_warn", Text::FilterWarn, Text::FilterWarnTip),
                 ("olib_filter_nopreview", Text::FilterNoPreview, Text::FilterNoPreviewTip),
@@ -550,7 +545,7 @@ impl OpenLibraryApp {
         let size = crate::badges::size(image.width());
         let scene = self.scene_engine();
         let mut x = image.left() + 7.0;
-        for engine in self.engines_of(asset) {
+        for engine in self.told_engines(asset) {
             let other = known(scene) && engine.is_some_and(|e| known(e) && e != scene);
             crate::badges::engine(ui.painter(), Rect::from_min_size(egui::pos2(x, image.top() + 7.0), Vec2::splat(size)), engine, other);
             x += size + 4.0;
@@ -564,10 +559,10 @@ impl OpenLibraryApp {
         let color = if selected { p.accent } else { p.text };
         let name = egui::pos2(foot.left(), foot.top() + 13.0);
         kit::elided(&painter, name, egui::Align2::LEFT_CENTER, &item.asset.name, kit::strong(13.0), color, foot.width() - 24.0);
-        let engines = self.engines_of(&item.asset);
+        let engines = self.told_engines(&item.asset);
         let labels: Vec<&str> =
             engines.iter().map(|e| e.map_or(self.t(Text::EnginePending), |e| engine_name(e, self.t(Text::EngineOther)))).collect();
-        let sub = if labels.is_empty() { self.t(Text::NoMaxFile).to_string() } else { labels.join(" · ") };
+        let sub = if item.asset.all_files().is_empty() { self.t(Text::NoMaxFile).to_string() } else { labels.join(" · ") };
         let at = egui::pos2(foot.left(), foot.bottom() - 10.0);
         kit::elided(&painter, at, egui::Align2::LEFT_CENTER, &sub, egui::FontId::proportional(11.5), p.muted, foot.width());
     }

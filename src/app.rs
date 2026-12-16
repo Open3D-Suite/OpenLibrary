@@ -10,6 +10,7 @@ mod live;
 mod merge;
 mod work;
 
+pub(crate) use frame::engine_name;
 pub(crate) use gallery::{Grid, heart, picture};
 
 use crate::favorites::{self, TabView};
@@ -17,7 +18,7 @@ use crate::foldertree::{self, SideTree};
 use crate::kit;
 use crate::library::{Asset, LibraryIndex, hidden_folders};
 use crate::max_session::MaxSession;
-use crate::maxfile::EngineCache;
+use crate::maxfile::{Engine, EngineCache};
 use crate::missing::CheckCache;
 use crate::modelstats::StatsCache;
 use crate::open3d_settings::{self, Language};
@@ -93,6 +94,8 @@ struct ModelsTab {
     progress: Option<(usize, usize)>,
     side: SideTree,
     hidden: HashSet<String>,
+    /// The renderers ticked in the settings.
+    engines: Vec<Engine>,
     all_count: usize,
     favorite_count: usize,
     shown: Vec<Shown>,
@@ -176,6 +179,7 @@ pub struct OpenLibraryApp {
     title_bar: u8,
     /// Looks at the workspace's file every few seconds, on a thread: the server may be slow.
     ws_watch: Option<Task<WsStamp>>,
+    engine_sweep: Option<Task<()>>,
 }
 
 impl OpenLibraryApp {
@@ -257,6 +261,7 @@ impl OpenLibraryApp {
             ask_text: String::new(),
             title_bar: 8,
             ws_watch: None,
+            engine_sweep: None,
         };
         app.reset_tabs();
         app.watch_workspace();
@@ -447,6 +452,9 @@ impl OpenLibraryApp {
                 Found::File => self.models.dirty |= self.filters_need_files(),
             }
         }
+        if self.engine_sweep.as_ref().is_some_and(|s| !s.poll().is_empty()) {
+            self.count_models();
+        }
     }
 
     /// The folders of every tab.
@@ -470,12 +478,45 @@ impl OpenLibraryApp {
         self.models.dirty = true;
     }
 
+    /// Reads the renderer of the models that do not say it in their name, so that those of renderers not ticked in the
+    /// settings are neither shown nor counted.
+    fn sweep_engines(&mut self) {
+        self.engine_sweep = None;
+        let Some(index) = self.models.index.as_ref().filter(|_| self.models.engines.len() < Engine::ALL.len()) else { return };
+        let rows = index.rows().iter().filter(|r| !self.models.hidden.contains(&r.folder));
+        let files: Vec<PathBuf> = rows.flat_map(|r| &r.asset.auto_files).filter(|f| self.engines.peek(f).is_none()).cloned().collect();
+        if files.is_empty() {
+            return;
+        }
+        let engines = self.engines.clone();
+        self.engine_sweep = Some(Task::start(self.wake.clone(), move |link| {
+            for some in files.chunks(40) {
+                for file in some {
+                    if link.cancelled() {
+                        return;
+                    }
+                    engines.detect(file);
+                }
+                link.send(());
+            }
+            let _ = engines.save(); // only a cache
+        }));
+    }
+
     /// Works out again what is hidden, and the rows of the tree.
     fn rebuild_tree(&mut self) {
         let (names, paths) = self.settings.hidden_in(self.tab);
+        self.models.engines = self.settings.engines();
         let Some(index) = &self.models.index else { return };
         self.models.hidden = hidden_folders(&index.folders, &index.roots, &names, &paths);
-        let rows = index.rows().iter().filter(|r| !self.models.hidden.contains(&r.folder));
+        self.count_models();
+        self.sweep_engines();
+    }
+
+    /// The rows of the tree, with how many models each folder shows.
+    fn count_models(&mut self) {
+        let Some(index) = &self.models.index else { return };
+        let rows = index.rows().iter().filter(|r| !self.models.hidden.contains(&r.folder) && self.of_engines(&r.asset));
         let totals = foldertree::totals(&index.roots, rows.clone().map(|r| r.folder.as_str()));
         self.models.all_count = rows.count();
         self.models.side.folders = foldertree::rows(&index.roots, &index.folders, &self.models.hidden);

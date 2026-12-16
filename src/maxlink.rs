@@ -19,6 +19,8 @@ pub const PORTS: std::ops::RangeInclusive<u16> = 47820..=47829;
 pub const PROTOCOL: u64 = 3;
 /// The bridge's protocol that puts an HDRI as the environment (`set_environment`).
 pub const PROTOCOL_ENVIRONMENT: u64 = 4;
+/// The one that lays materials in several ways at once, and takes `randomize` and `multimap`.
+pub const PROTOCOL_LAYING: u64 = 5;
 const TOKEN_FILE: &str = "bridge-token";
 
 /// What went wrong with a request.

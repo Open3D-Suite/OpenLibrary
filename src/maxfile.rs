@@ -267,28 +267,36 @@ pub enum Engine {
     Corona,
     VRay,
     FStorm,
+    Arnold,
     Other,
 }
 
 impl Engine {
+    pub const ALL: [Self; 5] = [Self::Corona, Self::VRay, Self::FStorm, Self::Arnold, Self::Other];
+
     /// The name used in settings files and caches.
     pub fn key(self) -> &'static str {
         match self {
             Self::Corona => "corona",
             Self::VRay => "vray",
             Self::FStorm => "fstorm",
+            Self::Arnold => "arnold",
             Self::Other => "other",
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
-        [Self::Corona, Self::VRay, Self::FStorm, Self::Other].into_iter().find(|e| e.key() == key)
+        Self::ALL.into_iter().find(|e| e.key() == key)
     }
 }
 
 /// The renderers recognised, in the order that wins a tie, with the words that name each one.
 const ENGINE_KEYS: [(Engine, &[&str]); 3] =
     [(Engine::Corona, &["corona"]), (Engine::VRay, &["vray", "v-ray", "v_ray"]), (Engine::FStorm, &["fstorm"])];
+
+/// Names of Arnold's materials and lights in a scene. Its own name tells nothing: it is the renderer 3ds Max puts in
+/// every new scene.
+const ARNOLD: [&str; 4] = ["Standard Surface", "Standard Hair", "Standard Volume", "Arnold Light"];
 
 fn score(text: &str) -> [usize; 3] {
     let text = text.to_lowercase();
@@ -325,7 +333,8 @@ pub fn engine_from_classes(classes: &str, dlls: &str) -> Engine {
             *total += n;
         }
     }
-    winner(usage).or_else(|| winner(score(&format!("{classes}{dlls}")))).unwrap_or(Engine::Other)
+    let arnold = || ARNOLD.iter().any(|name| classes.contains(name)).then_some(Engine::Arnold);
+    winner(usage).or_else(arnold).or_else(|| winner(score(&format!("{classes}{dlls}")))).unwrap_or(Engine::Other)
 }
 
 /// The first bytes of a zstd stream.
@@ -363,9 +372,9 @@ fn unpacked(data: Vec<u8>, limit: u64) -> Vec<u8> {
     }
 }
 
-/// The name of the cache of renderers in the data folder. It changed when compressed scenes began to be read:
-/// what the old one says of them is wrong.
-pub const ENGINE_CACHE: &str = "engines-3.json";
+/// The name of the cache of renderers in the data folder. It changes when scenes are read in another way (the
+/// compressed ones, those of Arnold): what the old one says of them is wrong.
+pub const ENGINE_CACHE: &str = "engines-4.json";
 
 /// The renderer a `.max` file was made for; `Other` when it cannot be read.
 pub fn detect_engine(path: &Path) -> Engine {
@@ -771,6 +780,10 @@ mod tests {
         assert_eq!(engine_from_classes("FStormMtl", ""), Engine::FStorm);
         // only a renderer: it decides
         assert_eq!(engine_from_classes("CoronaRenderer Standard", ""), Engine::Corona);
+        // Arnold is in every new scene: only what is made for it tells
+        assert_eq!(engine_from_classes("Arnold Box Standard Surface", "coronamax2026.dlr"), Engine::Arnold);
+        assert_eq!(engine_from_classes("Arnold Box Standard", ""), Engine::Other);
+        assert_eq!(engine_from_classes("Arnold CoronaPhysicalMtl Standard Surface", ""), Engine::Corona);
         // a tie: Corona first
         assert_eq!(engine_from_classes("CoronaMtl VRayMtl", ""), Engine::Corona);
         assert_eq!(engine_from_classes("Standard Box", "maxscrpt.dlx"), Engine::Other);
@@ -951,9 +964,9 @@ mod tests {
 
     #[test]
     fn the_engine_keys_round_trip() {
-        for engine in [Engine::Corona, Engine::VRay, Engine::FStorm, Engine::Other] {
+        for engine in Engine::ALL {
             assert_eq!(Engine::from_key(engine.key()), Some(engine));
         }
-        assert_eq!(Engine::from_key("arnold"), None);
+        assert_eq!(Engine::from_key("redshift"), None);
     }
 }

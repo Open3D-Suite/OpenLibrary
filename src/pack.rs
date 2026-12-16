@@ -69,7 +69,7 @@ pub fn sources(items: &[(&Item, Engine)]) -> Vec<Source> {
     }
     let most = |engines: &[Engine]| {
         let count = |e: &Engine| engines.iter().filter(|x| *x == e).count();
-        [Engine::Other, Engine::FStorm, Engine::VRay, Engine::Corona].into_iter().max_by_key(count).unwrap_or(Engine::Other)
+        [Engine::Other, Engine::Arnold, Engine::FStorm, Engine::VRay, Engine::Corona].into_iter().max_by_key(count).unwrap_or(Engine::Other)
     };
     found.into_iter().map(|(rel, engines)| Source { rel: rel.to_string(), count: engines.len(), engine: most(&engines) }).collect()
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The workspace a team shares: a folder (on the studio's server, say) whose `workspace.json` holds what is
-//! everyone's: the tabs and their folders, the hidden folders, the folder icons, the sizes and mapping of each
-//! material and the preview settings. What is personal stays in this computer's file.
+//! everyone's: the tabs and their folders, the hidden folders, the folder icons, the sizes of each material and the
+//! preview settings. What is personal stays in this computer's file.
 //!
 //! The file is the Python version's, so that both may share it. Saving mixes with what others saved: of the
 //! [`ENTRIES`] each entry apart, so that two people who write sizes at once do not undo each other. Without the
@@ -21,8 +21,8 @@ const ENTRIES: [&str; 3] = ["folder_marks", "surface_sizes", "surface_mapping"];
 const README: &str = "Shared workspace of OpenLibrary.
 
 Used by everyone who chooses this folder in OpenLibrary (Settings > Workspace):
-  workspace.json  tabs and their folders, hidden folders, folder icons, sizes and mapping of each
-                  material and preview settings. The app joins it with what each person has.
+  workspace.json  tabs and their folders, hidden folders, folder icons, sizes of each material and
+                  preview settings. The app joins it with what each person has.
   medidas/        sizes from the makers, one file per library folder.
 
 There is nothing to edit by hand. If it is deleted, each person goes on with the last copy they have.

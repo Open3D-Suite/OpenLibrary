@@ -799,6 +799,7 @@ impl CatalogWindow {
             (true, Engine::Corona) => "  ·  Corona",
             (true, Engine::VRay) => "  ·  V-Ray",
             (true, Engine::FStorm) => "  ·  FStorm",
+            (true, Engine::Arnold) => "  ·  Arnold",
             (true, Engine::Other) => Text::EngineUnknown.get(self.lang),
         };
         let left = box_.right() + 6.0;
@@ -1109,6 +1110,7 @@ fn engine_name(engine: Engine) -> &'static str {
         Engine::Corona => "Corona",
         Engine::VRay => "V-Ray",
         Engine::FStorm => "FStorm",
+        Engine::Arnold => "Arnold",
         Engine::Other => "",
     }
 }

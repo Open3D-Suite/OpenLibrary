@@ -8,12 +8,15 @@
 pub mod workspace;
 
 use crate::library::{is_under, norm_key};
+use crate::maxfile::Engine;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// The renderers whose models are shown, by [`Engine::key`]; personal. Without it, all of them.
+pub const ENGINES: &str = "engines";
 pub const FILE_NAME: &str = "settings.json";
 /// The kinds of tab: models, and the three kinds of surface.
 pub const KINDS: [&str; 5] = ["models", "materials", "textures", "interiors", "hdri"];
@@ -393,8 +396,35 @@ pub fn carry_over_old_settings(old_dir: &Path, new_dir: &Path) -> Result<bool, S
     Ok(true)
 }
 
+impl Settings {
+    /// The renderers whose models are shown: all of them when none is left.
+    pub fn engines(&self) -> Vec<Engine> {
+        let keys = self.data.get(ENGINES).and_then(Value::as_array);
+        let list: Vec<Engine> = keys.into_iter().flatten().filter_map(Value::as_str).filter_map(Engine::from_key).collect();
+        if list.is_empty() { Engine::ALL.into() } else { Engine::ALL.into_iter().filter(|e| list.contains(e)).collect() }
+    }
+
+    pub fn set_engines(&mut self, engines: &[Engine]) {
+        if engines.len() == Engine::ALL.len() {
+            self.data.remove(ENGINES); // one that a later version knows is shown too
+        } else {
+            self.data.insert(ENGINES.into(), engines.iter().map(|e| e.key()).collect());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_renderers_shown_are_all_until_some_are_chosen() {
+        let mut s = Settings::load(Path::new("no-such-folder/settings.json"));
+        assert_eq!(s.engines(), Engine::ALL);
+        s.set_engines(&[Engine::Corona]);
+        assert_eq!((s.engines(), &s.data[ENGINES]), (vec![Engine::Corona], &json!(["corona"])));
+        s.set_engines(&Engine::ALL);
+        assert!(!s.data.contains_key(ENGINES));
+    }
+
     use super::*;
 
     #[test]

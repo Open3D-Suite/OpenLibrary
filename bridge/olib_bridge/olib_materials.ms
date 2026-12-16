@@ -3,7 +3,7 @@
     OpenLibrary bridge - materials, textures and interiors. Loaded after olib_core.ms; every global starts
     with olib_.
 
-    olib_pbrMaterial name engine spec mapping wCm hCm useDisp       -> material
+    olib_pbrMaterial name engine spec mapping wCm hCm randomize multi -> material
     olib_putMaterials mats target uvwMode xCm yCm zCm               -> "where|count|name"
     olib_slateShow mats                                             -> how many are new in Slate
     olib_interiorMaterial name engine osl exr preview size depth    -> material
@@ -149,7 +149,8 @@ fn olib_linkSizes texs =
 -- An image map of the engine. role: "color" or "data" (no gamma: normal, roughness...).
 -- mapping "triplanar": projected on the three sides, with a tile of wCm centimetres.
 -- mapping "realworld": the texture measures wCm x hCm (for a UVW Map with Real-World Map Size).
-fn olib_texNode f engine role mapping wCm hCm =
+-- rnd: what goes before a V-Ray map (its UVW randomizer), or undefined.
+fn olib_texNode f engine role mapping wCm hCm rnd:undefined =
 (
     local t = undefined
     local nm = getFilenameFile f
@@ -168,10 +169,13 @@ fn olib_texNode f engine role mapping wCm hCm =
         t.name = nm
         if role != "color" do t.color_space = 0
         if mapping == "realworld" do olib_realCoords t.coords wCm hCm
+        -- (inside a triplanar, the mapping source is the triplanar's: one in the map would go round it)
+        if rnd != undefined and mapping != "triplanar" do ( t.mapSource = rnd; t.mapSource_on = true )
         if mapping == "triplanar" do
         (
             local tp = VRayTriplanarTex texture:t size:(olib_cm wCm)
             tp.name = nm + " triplanar"
+            if rnd != undefined do ( tp.mapSource = rnd; tp.mapSource_on = true )
             t = tp
         )
         append olib_madeTex t
@@ -187,24 +191,148 @@ fn olib_texNode f engine role mapping wCm hCm =
     t
 )
 
--- Puts a map in the shared CoronaTriplanar and returns the output to wire to the material (the main one
--- for the first, Additional Output N for the others). Without a triplanar, the map itself.
-fn olib_triWire tri tex =
+-- Puts a map in a shared Corona map (triplanar, randomizer or MultiMap) and returns the output to wire next: the
+-- main one for the first, Additional Output N for the others. Without a shared map, the map itself.
+fn olib_wire shared tex =
 (
-    if tri == undefined or tex == undefined then tex
+    if shared == undefined or tex == undefined then tex
     else
     (
         local idx = 1
-        if tri.texmapX == undefined then tri.texmapX = tex
+        local main = case (classOf shared) of
+        (
+            CoronaTriplanar: shared.texmapX
+            CoronaMappingRandomizer: shared.input
+            default: shared.texmaps[1]
+        )
+        if main == undefined then
+            case (classOf shared) of
+            (
+                CoronaTriplanar: shared.texmapX = tex
+                CoronaMappingRandomizer: shared.input = tex
+                default: shared.texmaps[1] = tex
+            )
         else
         (
-            tri.additionalOutputs = tri.additionalOutputs + 1
-            tri.additionalTexmapX[tri.additionalOutputs] = tex
-            idx = tri.additionalOutputs + 1
+            local n = shared.additionalOutputs + 1
+            shared.additionalOutputs = n
+            case (classOf shared) of
+            (
+                CoronaTriplanar: shared.additionalTexmapX[n] = tex
+                CoronaMappingRandomizer: shared.additionalInput[n] = tex
+                default: shared.additionalInputTexmap[n] = tex
+            )
+            idx = n + 1
         )
-        local o = MultiOutputChannelTexmapToTexmap sourceMap:tri outputChannelIndex:idx
-        o
+        MultiOutputChannelTexmapToTexmap sourceMap:shared outputChannelIndex:idx
     )
+)
+
+-- A map through the shared ones, from the inside out: randomizer, triplanar, MultiMap.
+fn olib_wireAll chain tex =
+(
+    for shared in chain do tex = olib_wire shared tex
+    tex
+)
+
+-- The maps every map of a Corona material goes through. The randomizer moves each element of the mesh to another
+-- place of the texture; the MultiMap changes its hue and gamma a little.
+fn olib_coronaChain matName mapping wCm randomize multi =
+(
+    local chain = #()
+    if randomize and CoronaMappingRandomizer != undefined do
+    (
+        local r = CoronaMappingRandomizer()
+        r.name = matName + " UVW random"
+        r.randomizeInstance = false
+        r.randomizeMeshElement = true
+        r.offset_U_from = -0.5; r.offset_U_to = 0.5
+        r.offset_V_from = -0.5; r.offset_V_to = 0.5
+        r.lock_scale = false
+        r.tiling_blending = 0.0
+        r.legacyTilingRandomization = true
+        append chain r
+    )
+    if (mapping == "triplanar" or mapping == "triplanar_real") and CoronaTriplanar != undefined do
+    (
+        local tri = CoronaTriplanar()
+        tri.name = matName + " triplanar"
+        -- with the real size in the maps, the triplanar only gives the position: scaled too, it would count twice
+        tri.scale = if mapping == "triplanar" then olib_cm wCm else 1.0
+        append chain tri
+    )
+    if multi and CoronaMultiMap != undefined do
+    (
+        local m = CoronaMultiMap()
+        m.name = matName + " MultiMap"
+        m.items = 1
+        m.randomizeInstance = false
+        m.randomizeMeshElement = true
+        m.hueRandom = 0.5
+        m.gammaRandom = 1.0
+        append chain m
+    )
+    chain
+)
+
+-- The same two for V-Ray: the randomizer is the mapping source of each map, whose coordinates it takes the place of
+-- (so it has the real size too), and the MultiSubTex goes after it.
+fn olib_vrayRandom matName mapping wCm hCm =
+(
+    local r = VRayUVWRandomizer()
+    r.name = matName + " UVW random"
+    r.mode_by_element = true
+    r.variance_u_min = -0.5; r.variance_u_max = 0.5
+    r.variance_v_min = -0.5; r.variance_v_max = 0.5
+    r.variance_rot_min = 0; r.variance_rot_max = 0
+    if mapping == "realworld" do ( olib_realCoords r.coords wCm hCm; append olib_madeTex r )
+    r
+)
+
+fn olib_vrayMulti matName tex =
+(
+    local m = VRayMultiSubTex()
+    m.name = matName + " MultiSubTex"
+    m.texmap_num = 1
+    m.loop_texmaps = true
+    m.texmap[1] = tex
+    m.random_by_element = true
+    m.random_hue = 0.5
+    m.random_gamma = 1.0
+    m
+)
+
+fn olib_vrayMap f role mapping wCm hCm rnd multi matName =
+(
+    local t = olib_texNode f "vray" role mapping wCm hCm rnd:rnd
+    if multi then olib_vrayMulti matName t else t
+)
+
+-- The first map of a class inside a material, or undefined.
+fn olib_mapInside m cls =
+(
+    local hit = undefined
+    if cls != undefined do try ( local l = getClassInstances cls target:m; if l.count > 0 do hit = l[1] ) catch ()
+    hit
+)
+
+-- The image with the colour of a material made here: what the viewport shows.
+fn olib_colorMap m =
+(
+    local t = undefined
+    for p in #(#baseTexmap, #texmap_diffuse, #base_color_map) while t == undefined where hasProperty m p do t = getProperty m p
+    local hit = undefined
+    if t != undefined do
+        for c in #(CoronaBitmap, VRayBitmap, Bitmaptexture) while hit == undefined do
+            if c != undefined do hit = if classOf t == c then t else olib_mapInside t c
+    hit
+)
+
+-- Shows the colour of a material in the viewports, whatever is wired over it.
+fn olib_showColor m =
+(
+    local t = olib_colorMap m
+    if t != undefined do try ( showTextureMap m t true ) catch ()
 )
 
 fn olib_specFile keys vals ch =
@@ -216,7 +344,9 @@ fn olib_specFile keys vals ch =
 -- A PBR material of the engine from its maps.
 -- spec: "channel=path|channel=path" with channels color, rough, gloss, refl, metal, normal, normaldx, bump,
 -- disp, opacity, emission, transl. Returns the material (assigned to nothing).
-fn olib_pbrMaterial matName engine spec mapping wCm hCm useDisp =
+-- mapping: "uv", "realworld", "triplanar" or "triplanar_real" (a triplanar of maps with their real size, for those
+-- that are not square or when both are wanted). The displacement is wired, and left off.
+fn olib_pbrMaterial matName engine spec mapping wCm hCm randomize multi =
 (
     local keys = #()
     local vals = #()
@@ -245,20 +375,14 @@ fn olib_pbrMaterial matName engine spec mapping wCm hCm useDisp =
     if engine == "corona" and CoronaPhysicalMtl != undefined then
     (
         m = CoronaPhysicalMtl name:matName
-        -- triplanar: one CoronaTriplanar with every map (the colour in the main input and the rest in the
-        -- additional outputs); each channel of the material is wired to its output
-        local tri = undefined
-        local cm = mapping
-        if mapping == "triplanar" and CoronaTriplanar != undefined do
-        (
-            tri = CoronaTriplanar scale:(olib_cm wCm)
-            tri.name = matName + " triplanar"
-            cm = "uv"
-        )
-        if fColor != undefined do m.baseTexmap = olib_triWire tri (olib_texNode fColor engine "color" cm wCm hCm)
-        if fRough != undefined then ( m.roughnessMode = 0; m.baseRoughnessTexmap = olib_triWire tri (olib_texNode fRough engine "data" cm wCm hCm) )
-        else if fGloss != undefined do ( m.roughnessMode = 1; m.baseRoughnessTexmap = olib_triWire tri (olib_texNode fGloss engine "data" cm wCm hCm) )
-        if fMetal != undefined do m.metalnessTexmap = olib_triWire tri (olib_texNode fMetal engine "data" cm wCm hCm)
+        -- each channel of the material is wired to its output of the last shared map
+        local chain = olib_coronaChain matName mapping wCm randomize multi
+        local cm = case mapping of ( "realworld": "realworld"; "triplanar_real": "realworld"; default: "uv" )
+        if mapping == "triplanar" and CoronaTriplanar == undefined do cm = mapping
+        if fColor != undefined do m.baseTexmap = olib_wireAll chain (olib_texNode fColor engine "color" cm wCm hCm)
+        if fRough != undefined then ( m.roughnessMode = 0; m.baseRoughnessTexmap = olib_wireAll chain (olib_texNode fRough engine "data" cm wCm hCm) )
+        else if fGloss != undefined do ( m.roughnessMode = 1; m.baseRoughnessTexmap = olib_wireAll chain (olib_texNode fGloss engine "data" cm wCm hCm) )
+        if fMetal != undefined do m.metalnessTexmap = olib_wireAll chain (olib_texNode fMetal engine "data" cm wCm hCm)
         if fNormal != undefined then
         (
             local n = CoronaNormal normalMap:(olib_texNode fNormal engine "data" cm wCm hCm)
@@ -267,48 +391,52 @@ fn olib_pbrMaterial matName engine spec mapping wCm hCm useDisp =
             -- the bump goes in as it is: the normal map goes whole through the triplanar, and wired to it
             -- the bump would close a loop
             if fBump != undefined do ( n.additionalBump = olib_texNode fBump engine "data" cm wCm hCm; n.additionalBumpOn = true )
-            m.baseBumpTexmap = olib_triWire tri n
+            m.baseBumpTexmap = olib_wireAll chain n
         )
-        else if fBump != undefined do m.baseBumpTexmap = olib_triWire tri (olib_texNode fBump engine "data" cm wCm hCm)
+        else if fBump != undefined do m.baseBumpTexmap = olib_wireAll chain (olib_texNode fBump engine "data" cm wCm hCm)
         if fDisp != undefined do
         (
-            m.displacementTexmap = olib_triWire tri (olib_texNode fDisp engine "data" cm wCm hCm)
-            m.displacementTexmapOn = useDisp
+            m.displacementTexmap = olib_wireAll chain (olib_texNode fDisp engine "data" cm wCm hCm)
+            m.displacementTexmapOn = false
             m.displacementMinimum = 0
             m.displacementMaximum = olib_cm 1
         )
-        if fOpac != undefined do m.opacityTexmap = olib_triWire tri (olib_texNode fOpac engine "data" cm wCm hCm)
-        if fEmit != undefined do ( m.selfIllumTexmap = olib_triWire tri (olib_texNode fEmit engine "color" cm wCm hCm); m.selfIllumLevel = 1 )
-        if fTrans != undefined do ( m.translucencyColorTexmap = olib_triWire tri (olib_texNode fTrans engine "color" cm wCm hCm); m.translucencyFraction = 0.5 )
+        if fOpac != undefined do m.opacityTexmap = olib_wireAll chain (olib_texNode fOpac engine "data" cm wCm hCm)
+        if fEmit != undefined do ( m.selfIllumTexmap = olib_wireAll chain (olib_texNode fEmit engine "color" cm wCm hCm); m.selfIllumLevel = 1 )
+        if fTrans != undefined do ( m.translucencyColorTexmap = olib_wireAll chain (olib_texNode fTrans engine "color" cm wCm hCm); m.translucencyFraction = 0.5 )
     )
     else if engine == "vray" and VRayMtl != undefined then
     (
         m = VRayMtl name:matName
-        if fColor != undefined do m.texmap_diffuse = olib_texNode fColor engine "color" mapping wCm hCm
+        -- (the triplanar of V-Ray takes one size for both sides: one that is not square goes with its real size)
+        if mapping == "triplanar_real" do mapping = if abs (wCm - hCm) < 0.01 then "triplanar" else "realworld"
+        local rnd = if randomize and VRayUVWRandomizer != undefined then olib_vrayRandom matName mapping wCm hCm else undefined
+        multi = multi and VRayMultiSubTex != undefined
+        if fColor != undefined do m.texmap_diffuse = olib_vrayMap fColor "color" mapping wCm hCm rnd multi matName
         if fRough != undefined or fGloss != undefined or fMetal != undefined or fRefl != undefined do m.reflection = white
-        if fRough != undefined then ( m.brdf_useRoughness = true; m.texmap_reflectionGlossiness = olib_texNode fRough engine "data" mapping wCm hCm )
-        else if fGloss != undefined do ( m.brdf_useRoughness = false; m.texmap_reflectionGlossiness = olib_texNode fGloss engine "data" mapping wCm hCm )
-        if fMetal != undefined then m.texmap_metalness = olib_texNode fMetal engine "data" mapping wCm hCm
-        else if fRefl != undefined do m.texmap_reflection = olib_texNode fRefl engine "data" mapping wCm hCm
+        if fRough != undefined then ( m.brdf_useRoughness = true; m.texmap_reflectionGlossiness = olib_vrayMap fRough "data" mapping wCm hCm rnd multi matName )
+        else if fGloss != undefined do ( m.brdf_useRoughness = false; m.texmap_reflectionGlossiness = olib_vrayMap fGloss "data" mapping wCm hCm rnd multi matName )
+        if fMetal != undefined then m.texmap_metalness = olib_vrayMap fMetal "data" mapping wCm hCm rnd multi matName
+        else if fRefl != undefined do m.texmap_reflection = olib_vrayMap fRefl "data" mapping wCm hCm rnd multi matName
         if fNormal != undefined then
         (
-            local n = VRayNormalMap normal_map:(olib_texNode fNormal engine "data" mapping wCm hCm)
+            local n = VRayNormalMap normal_map:(olib_vrayMap fNormal "data" mapping wCm hCm rnd multi matName)
             n.name = matName + " normal"
             n.flip_green = flipG
-            if fBump != undefined do n.bump_map = olib_texNode fBump engine "data" mapping wCm hCm
+            if fBump != undefined do n.bump_map = olib_vrayMap fBump "data" mapping wCm hCm rnd multi matName
             m.texmap_bump = n
             m.texmap_bump_multiplier = 100
         )
-        else if fBump != undefined do m.texmap_bump = olib_texNode fBump engine "data" mapping wCm hCm
-        if fDisp != undefined do ( m.texmap_displacement = olib_texNode fDisp engine "data" mapping wCm hCm; m.texmap_displacement_on = useDisp )
-        if fOpac != undefined do m.texmap_opacity = olib_texNode fOpac engine "data" mapping wCm hCm
-        if fEmit != undefined do m.texmap_self_illumination = olib_texNode fEmit engine "color" mapping wCm hCm
-        if fTrans != undefined do m.texmap_translucent = olib_texNode fTrans engine "color" mapping wCm hCm
+        else if fBump != undefined do m.texmap_bump = olib_vrayMap fBump "data" mapping wCm hCm rnd multi matName
+        if fDisp != undefined do ( m.texmap_displacement = olib_vrayMap fDisp "data" mapping wCm hCm rnd multi matName; m.texmap_displacement_on = false )
+        if fOpac != undefined do m.texmap_opacity = olib_vrayMap fOpac "data" mapping wCm hCm rnd multi matName
+        if fEmit != undefined do m.texmap_self_illumination = olib_vrayMap fEmit "color" mapping wCm hCm rnd multi matName
+        if fTrans != undefined do m.texmap_translucent = olib_vrayMap fTrans "color" mapping wCm hCm rnd multi matName
     )
     else
     (
         engine = "max"
-        if mapping == "triplanar" do mapping = "uv"
+        mapping = case mapping of ( "triplanar": "uv"; "triplanar_real": "realworld"; default: mapping )
         m = PhysicalMaterial name:matName
         if fColor != undefined do m.base_color_map = olib_texNode fColor engine "color" mapping wCm hCm
         if fRough != undefined then ( m.roughness_inv = false; m.roughness_map = olib_texNode fRough engine "data" mapping wCm hCm )
@@ -324,11 +452,12 @@ fn olib_pbrMaterial matName engine spec mapping wCm hCm useDisp =
             m.bump_map_amt = 1.0
         )
         else if fBump != undefined do m.bump_map = olib_texNode fBump engine "data" mapping wCm hCm
-        if fDisp != undefined do ( m.displacement_map = olib_texNode fDisp engine "data" mapping wCm hCm; m.displacement_map_on = useDisp )
+        if fDisp != undefined do ( m.displacement_map = olib_texNode fDisp engine "data" mapping wCm hCm; m.displacement_map_on = false )
         if fOpac != undefined do m.cutout_map = olib_texNode fOpac engine "data" mapping wCm hCm
     )
     olib_linkSizes olib_madeTex
     olib_madeTex = #()
+    olib_showColor m
     m
 )
 
@@ -472,11 +601,44 @@ fn olib_slateShow mats =
     added
 )
 
--- A mapping box on each object. mode "box": a box of X x Y x Z cm (width, length, height).
--- mode "realworld": a box with Real-World Map Size (the texture gives the size).
-fn olib_realUvw nodes mode xCm yCm zCm =
+-- Whether a map has its real size.
+fn olib_isReal t =
 (
-    for n in nodes do
+    local r = false
+    if t != undefined do
+        if hasProperty t #realWorldScale then r = t.realWorldScale
+        else if hasProperty t #coords do try ( r = t.coords.realWorldScale ) catch ()
+    r
+)
+
+-- A mapping box on each object, for a material. mode "box": X x Y x Z cm (width, length, height); "realworld":
+-- with Real-World Map Size (the texture gives the size); "triplanar": the size of its triplanar, whose controller the
+-- box shares, as a viewport cannot draw a triplanar: the box shows its size there, and follows it when it changes.
+-- A material that was in the scene already goes with the mapping it has.
+fn olib_fitUvw nodes mat mode xCm yCm zCm =
+(
+    local ctrl = undefined
+    if olib_isReal (olib_colorMap mat) then mode = "realworld"
+    else
+    (
+        local tri = olib_mapInside mat CoronaTriplanar
+        local prop = #scale
+        if tri == undefined do ( tri = olib_mapInside mat VRayTriplanarTex; prop = #size )
+        if tri != undefined do
+        (
+            mode = "triplanar"
+            ctrl = getPropertyController tri prop
+            if ctrl == undefined do
+            (
+                local v = getProperty tri prop
+                ctrl = Bezier_Float()
+                setPropertyController tri prop ctrl
+                setProperty tri prop v
+            )
+        )
+    )
+    if mode == "triplanar" and ctrl == undefined do mode = ""
+    if mode != "" do for n in nodes do
     (
         try
         (
@@ -484,17 +646,19 @@ fn olib_realUvw nodes mode xCm yCm zCm =
             for md in n.modifiers where md.name == "OpenLibrary UVW" do u = md
             if u == undefined do ( u = Uvwmap name:"OpenLibrary UVW"; addModifier n u )
             u.maptype = 4
-            if mode == "realworld" then
-                u.realWorldMapSize = true
-            else
+            u.realWorldMapSize = (mode == "realworld")
+            if mode == "triplanar" then
+                for p in #(#width, #length, #height) do setPropertyController u p ctrl
+            else if mode == "box" do
             (
-                u.realWorldMapSize = false
+                -- controllers of its own: the ones it had may be those of the triplanar of another material
+                for p in #(#width, #length, #height) do setPropertyController u p (Bezier_Float())
                 u.width = olib_cm xCm
                 u.length = olib_cm yCm
                 u.height = olib_cm zCm
             )
         )
-        catch ()
+        catch ( format "OpenLibrary: the mapping of % could not be set: %\n" n.name (getCurrentException()) )
     )
 )
 
@@ -545,7 +709,7 @@ fn olib_targetNodes target =
 )
 
 -- Deals materials out. target: "selection", "cursor" (the object under the mouse, or the selection) or
--- "slate". uvwMode "box" / "realworld" adds the mapping box (X, Y, Z in cm).
+-- "slate". uvwMode "box" / "realworld" / "triplanar" adds the mapping box (X, Y, Z in cm).
 -- Returns "objects|N|name", "slate|N|name" or "none|0|name".
 fn olib_putMaterials mats target uvwMode xCm yCm zCm =
 (
@@ -563,7 +727,7 @@ fn olib_putMaterials mats target uvwMode xCm yCm zCm =
         else
         (
             for n in nodes do try ( n.material = mats[1] ) catch ()
-            if uvwMode == "box" or uvwMode == "realworld" do olib_realUvw nodes uvwMode xCm yCm zCm
+            if uvwMode != "" do olib_fitUvw nodes mats[1] uvwMode xCm yCm zCm
             -- with the editor open, the material shows in its active view too
             local w = if (olib_alsoSlate #(mats[1])) > 0 then "objects+slate" else "objects"
             out = w + "|" + (nodes.count as string) + "|" + mats[1].name

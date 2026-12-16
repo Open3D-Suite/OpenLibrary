@@ -10,10 +10,10 @@ use crate::interiors::{self, Light, Room};
 use crate::kit::{self, Kind};
 use crate::library::{hidden_folders, norm_key};
 use crate::max_session::{MaxReply, MaxSession};
-use crate::maxlink::{MaxError, MaxInfo, PROTOCOL, PROTOCOL_ENVIRONMENT};
+use crate::maxlink::{MaxError, MaxInfo, PROTOCOL, PROTOCOL_ENVIRONMENT, PROTOCOL_LAYING};
 use crate::open3d_settings::Language;
 use crate::settings::Settings;
-use crate::surface_prefs::{self as prefs, Mapping};
+use crate::surface_prefs as prefs;
 use crate::surfaces::{self, Aspect, Channel, Hdri, Material, Res, SurfaceIndex, Texture};
 use crate::task::{Task, Wake};
 use crate::texts::{Text, fill};
@@ -199,7 +199,6 @@ pub struct SurfacePanel {
     look: bool,
     reveal: Option<usize>,
     tree_action: Option<TreeAction>,
-    size: [f64; 3],
     sent: Vec<Sent>,
     ask: Option<Ask>,
 }
@@ -301,7 +300,6 @@ impl SurfacePanel {
             textures: HashMap::new(),
             dragging: false,
             look: false,
-            size: [100.0; 3],
             sent: Vec::new(),
             ask: None,
         }
@@ -434,7 +432,11 @@ impl SurfacePanel {
             *tools.notice = Some(self.t(Text::NoMax).to_string());
             return;
         };
-        let least = if self.kind == "hdri" { PROTOCOL_ENVIRONMENT } else { PROTOCOL };
+        let least = match self.kind.as_str() {
+            "hdri" => PROTOCOL_ENVIRONMENT,
+            "materials" => PROTOCOL_LAYING,
+            _ => PROTOCOL,
+        };
         if info.protocol < least {
             *tools.notice = Some(self.t(Text::BridgeTooOld).to_string());
             return;
@@ -456,7 +458,7 @@ impl SurfacePanel {
             Surface::Hdri(h) => ("set_environment", json!({"path": h.path.display().to_string()})),
             Surface::Texture(_) => {
                 let list: Vec<Texture> = items.iter().filter_map(|i| if let Surface::Texture(t) = i { Some((**t).clone()) } else { None }).collect();
-                ("add_textures", prefs::add_textures(settings, &list, self.size, target))
+                ("add_textures", prefs::add_textures(&list, target))
             }
             Surface::Material(m) if m.is_library() => {
                 ("apply_library", json!({"mat_file": m.mat_file.as_ref().map(|p| p.display().to_string()), "target": target}))
@@ -763,102 +765,98 @@ impl SurfacePanel {
 
     /// What goes to 3ds Max with the cards.
     fn option_row(&mut self, ui: &mut egui::Ui, tools: &mut Tools<'_>) {
-        if self.kind == "hdri" {
-            return; // an HDRI goes as it is
+        match self.kind.as_str() {
+            "materials" => self.material_bar(ui, tools),
+            "interiors" => self.interior_options(ui, tools),
+            _ => {} // a texture and an HDRI go as they are
         }
+    }
+
+    fn interior_options(&mut self, ui: &mut egui::Ui, tools: &mut Tools<'_>) {
         ui.horizontal_wrapped(|ui| {
             ui.set_row_height(28.0);
             ui.spacing_mut().item_spacing.x = 6.0;
-            let engines = [("auto", self.t(Text::EngineScene)), ("corona", "Corona"), ("vray", "V-Ray"), ("max", "Physical")];
-            self.option_combo(ui, tools, "engine", Text::TipEngine, &engines);
-            if self.kind != "textures" {
-                let mut res = prefs::resolution(tools.settings);
-                let mut list = vec![(Res::Highest, self.t(Text::ResHighest)), (Res::Lowest, self.t(Text::ResLowest))];
-                list.extend([(Res::K(8), "8K"), (Res::K(4), "4K"), (Res::K(2), "2K"), (Res::K(1), "1K")]);
-                let changed = ui.scope(|ui| kit::combo(ui, "res", &list, &mut res));
-                changed.response.on_hover_text(self.t(Text::TipResolution));
-                if changed.inner {
-                    prefs::set_resolution(tools.settings, res);
-                    self.save_settings(tools);
-                }
-            }
-            match self.kind.as_str() {
-                "materials" => self.material_options(ui, tools),
-                "textures" => self.texture_options(ui, tools),
-                _ => {
-                    let lights = [("day", self.t(Text::LightDay)), ("night", self.t(Text::LightNight))];
-                    self.option_combo(ui, tools, "light", Text::OptLight, &lights);
-                    let mut depth = prefs::option(tools.settings, "depth").and_then(Value::as_i64).unwrap_or(-1);
-                    let list = [(-1, self.t(Text::DepthAuto)), (1, "×1"), (3, "×1.5"), (4, "×2"), (5, "×3"), (6, "×4"), (7, "×5")];
-                    let changed = ui.scope(|ui| kit::combo(ui, "depth", &list, &mut depth));
-                    changed.response.on_hover_text(self.t(Text::TipDepth));
-                    if changed.inner {
-                        self.save(tools, "depth", depth.into());
-                    }
-                }
+            let lights = [("day", self.t(Text::LightDay)), ("night", self.t(Text::LightNight))];
+            self.option_combo(ui, tools, "light", Text::OptLight, &lights);
+            let mut depth = prefs::option(tools.settings, "depth").and_then(Value::as_i64).unwrap_or(-1);
+            let list = [(-1, self.t(Text::DepthAuto)), (1, "×1"), (3, "×1.5"), (4, "×2"), (5, "×3"), (6, "×4"), (7, "×5")];
+            let changed = ui.scope(|ui| kit::combo(ui, "depth", &list, &mut depth));
+            changed.response.on_hover_text(self.t(Text::TipDepth));
+            if changed.inner {
+                self.save(tools, "depth", depth.into());
             }
         });
     }
 
-    fn texture_options(&mut self, ui: &mut egui::Ui, tools: &mut Tools<'_>) {
-        let roles = [("auto", self.t(Text::RoleAuto)), ("color", self.t(Text::RoleColor)), ("data", self.t(Text::RoleData))];
-        self.option_combo(ui, tools, "role", Text::OptRole, &roles);
-        let mappings = Mapping::ALL.map(|m| (m.key(), mapping_text(m, self.lang)));
-        self.option_combo(ui, tools, "mapping", Text::TipMapping, &mappings);
-        let mapping = prefs::option(tools.settings, "mapping").and_then(Value::as_str).and_then(Mapping::from_key);
-        size_fields(ui, &mut self.size, mapping.unwrap_or(Mapping::Uv).axes());
-    }
-
-    /// The mapping and the real size of the selected material, kept for it as they are changed.
-    fn material_options(&mut self, ui: &mut egui::Ui, tools: &mut Tools<'_>) {
-        let one = self.one_material();
-        match &one {
-            None => {
-                let mut mapping = Mapping::Uv;
-                let mut size = self.size;
-                ui.add_enabled_ui(false, |ui| {
-                    kit::combo(ui, "material-mapping", &[(Mapping::Uv, mapping_text(Mapping::Uv, self.lang))], &mut mapping);
-                    size_fields(ui, &mut size, 0);
-                })
-                .response
-                .on_disabled_hover_text(self.t(Text::TipSizeSelect));
+    /// The size of the material selected at the left, how every material is laid in the middle, and what is put over
+    /// its maps at the right.
+    fn material_bar(&mut self, ui: &mut egui::Ui, tools: &mut Tools<'_>) {
+        const GAP: f32 = 6.0;
+        let laying = prefs::Laying::of(tools.settings);
+        let middle = [
+            ("real", "Real World", laying.real, Text::TipReal),
+            ("triplanar", "Triplanar", laying.triplanar, Text::TipTriplanar),
+            ("uvw", "UVW Map", laying.uvw, Text::TipUvw),
+        ];
+        let right = [("randomize", "Randomize", laying.randomize, Text::TipRandomize), ("multimap", "MultiMap", laying.multimap, Text::TipMultimap)];
+        let mut clicked = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.set_row_height(28.0);
+            ui.spacing_mut().item_spacing.x = GAP;
+            let row = ui.available_rect_before_wrap();
+            self.size_options(ui, tools);
+            let after = ui.cursor().left();
+            let wide = |list: &[(&str, &str, bool, Text)]| kit::chips_width(ui, &list.iter().map(|b| b.1).collect::<Vec<_>>(), GAP);
+            let (middle_width, right_width) = (wide(&middle), wide(&right));
+            let start = (row.center().x - middle_width / 2.0).max(after + 14.0);
+            let end = row.right() - right_width - 1.0;
+            let fits = start + middle_width + 14.0 <= end;
+            let mut chips = |ui: &mut egui::Ui, list: &[(&'static str, &str, bool, Text)]| {
+                for (key, text, on, tip) in list {
+                    if kit::switch(ui, text, *on).on_hover_text(self.t(*tip)).clicked() {
+                        clicked = Some(*key);
+                    }
+                }
+            };
+            if fits {
+                ui.add_space(start - ui.cursor().left());
             }
-            Some(material) => self.one_options(ui, material, tools),
-        }
-        let on = prefs::option(tools.settings, "displacement").and_then(Value::as_bool).unwrap_or(false);
-        if kit::chip(ui, self.t(Text::ChipDisplacement), on).on_hover_text(self.t(Text::OptDisplacement)).clicked() {
-            self.save(tools, "displacement", (!on).into());
-        }
-    }
-
-    fn one_options(&mut self, ui: &mut egui::Ui, material: &Material, tools: &mut Tools<'_>) {
-        let aspect = self.shape(tools.settings, material).map(|(a, _)| a);
-        let mut mapping = prefs::mapping_of(tools.settings, &self.places.roots, material, aspect);
-        let square = aspect.is_none_or(|a| a == Aspect::Square);
-        let list: Vec<(Mapping, &str)> = Mapping::ALL
-            .into_iter()
-            .filter(|m| square || *m != Mapping::Triplanar) // a triplanar of a long texture would squash it
-            .map(|m| (m, mapping_text(m, self.lang)))
-            .collect();
-        let changed = ui.scope(|ui| kit::combo(ui, "material-mapping", &list, &mut mapping));
-        changed.response.on_hover_text(self.t(Text::TipMapping));
-        if changed.inner {
-            prefs::remember(tools.settings, prefs::MAPPINGS, &self.places.roots, material, Some(mapping.key().into()));
+            chips(ui, &middle);
+            if fits {
+                ui.add_space(end - ui.cursor().left());
+            } else {
+                kit::separator(ui);
+            }
+            chips(ui, &right);
+        });
+        if let Some(key) = clicked {
+            prefs::Laying::toggle(tools.settings, key);
             self.save_settings(tools);
         }
-        let mut size = prefs::size_of(tools.settings, &self.places.roots, material);
-        let (changed, ended) = size_fields(ui, &mut size, mapping.axes());
+    }
+
+    /// The real size of the selected material, kept for it as it is changed.
+    fn size_options(&mut self, ui: &mut egui::Ui, tools: &mut Tools<'_>) {
+        let Some(material) = self.one_material() else {
+            let fields = ui.add_enabled_ui(false, |ui| size_fields(ui, &mut [100.0; 3]));
+            fields.response.on_disabled_hover_text(self.t(Text::TipSizeSelect));
+            return;
+        };
+        let pixels = self.pixels(&material);
+        let before = prefs::size_of(tools.settings, &self.places.roots, &material, pixels);
+        let mut size = before;
+        let (changed, ended) = size_fields(ui, &mut size);
         if changed {
+            let size = prefs::resized(before, size, pixels);
             let same = material.size.is_some_and(|(w, h)| size == [w, h, h]);
-            let value = (!same).then(|| json!(size.map(|v| (v * 100.0).round() / 100.0)));
-            prefs::remember(tools.settings, prefs::SIZES, &self.places.roots, material, value);
+            prefs::remember(tools.settings, prefs::SIZES, &self.places.roots, &material, (!same).then(|| json!(size)));
         }
         if ended {
             self.save_settings(tools);
         }
-        let saved = prefs::saved_size(tools.settings, &self.places.roots, material).is_some();
+        let saved = prefs::saved_size(tools.settings, &self.places.roots, &material).is_some();
         if saved && kit::icon_button(ui, "refresh", self.t(Text::SizeForget), false).clicked() {
-            self.forget_size(material, tools);
+            self.forget_size(&material, tools);
         }
     }
 
@@ -961,8 +959,6 @@ impl SurfacePanel {
             });
             ui.label(egui::RichText::new(format!("{text} · {}", ratio_text(aspect, ratio))).weak());
         }
-        let mapping = prefs::mapping_of(settings, &self.places.roots, material, shape.map(|(a, _)| a));
-        ui.label(egui::RichText::new(format!("{}: {}", self.t(Text::OptMapping), mapping_text(mapping, self.lang))).weak());
         let resolutions: Vec<String> = material.maps.keys().filter(|r| **r > 0).map(|r| format!("{r}K")).collect();
         if !resolutions.is_empty() {
             ui.add_space(6.0);
@@ -1089,7 +1085,7 @@ impl SurfacePanel {
                 self.forget_size(&material, tools);
             }
             if ui.button(self.t(Text::SizeToFolder)).clicked() {
-                let size = prefs::size_of(tools.settings, &self.places.roots, &material);
+                let size = prefs::size_of(tools.settings, &self.places.roots, &material, self.pixels(&material));
                 self.size_to_folder(&material, size, tools);
             }
             ui.separator();
@@ -1306,26 +1302,15 @@ fn file_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn mapping_text(mapping: Mapping, lang: Language) -> &'static str {
-    match mapping {
-        Mapping::Uv => Text::MapUv.get(lang),
-        Mapping::RealWorld => "Real World",
-        Mapping::Box => "UVW Map",
-        Mapping::Triplanar => "Triplanar",
-    }
-}
-
-/// X, Y, Z in cm, the first `axes` of them enabled: whether one changed, and whether the change has ended.
-fn size_fields(ui: &mut egui::Ui, size: &mut [f64; 3], axes: usize) -> (bool, bool) {
+/// X, Y, Z in cm: whether one changed, and whether the change has ended.
+fn size_fields(ui: &mut egui::Ui, size: &mut [f64; 3]) -> (bool, bool) {
     let (mut changed, mut ended) = (false, false);
     ui.horizontal(|ui| {
-        for (i, (label, value)) in ["X", "Y", "Z"].iter().zip(size.iter_mut()).enumerate() {
-            ui.add_enabled_ui(i < axes, |ui| {
-                ui.weak(*label);
-                let response = ui.add(egui::DragValue::new(value).speed(1.0).range(0.1..=100_000.0).max_decimals(2));
-                changed |= response.changed();
-                ended |= response.drag_stopped() || response.lost_focus();
-            });
+        for (label, value) in ["X", "Y", "Z"].iter().zip(size.iter_mut()) {
+            ui.weak(*label);
+            let response = ui.add(egui::DragValue::new(value).speed(1.0).range(0.1..=100_000.0).max_decimals(2));
+            changed |= response.changed();
+            ended |= response.drag_stopped() || response.lost_focus();
         }
         ui.weak("cm");
     });
