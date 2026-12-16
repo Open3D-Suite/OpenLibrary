@@ -266,10 +266,9 @@ impl OpenLibraryApp {
         app.reset_tabs();
         app.watch_workspace();
         app.set_on_top(&cc.egui_ctx);
-        // the first time: the welcome, which asks for the workspace, the button in 3ds Max and the shortcuts
-        if app.settings.data.get(crate::ui_setup::DONE).and_then(Value::as_bool) != Some(true) {
-            app.setup = Some(crate::ui_setup::SetupWindow::new(&app.settings, &app.max, lang, app.wake.clone()));
-        }
+        // the first time: the welcome; after it, what a newer version asks besides
+        app.setup = crate::ui_setup::needed(&app.settings)
+            .map(|needed| crate::ui_setup::SetupWindow::new(needed, &app.settings, &app.max, lang, app.wake.clone()));
         app
     }
 
@@ -706,14 +705,16 @@ impl OpenLibraryApp {
     fn over(&mut self, ctx: &egui::Context) {
         if let Some(setup) = &mut self.setup {
             let answer = setup.show(ctx, &mut self.settings, &mut self.max);
-            if answer.workspace {
+            if answer.tabs {
                 self.watch_workspace();
                 self.reset_tabs();
             }
             if answer.close {
                 self.setup = None;
-                self.max.prompt = None; // the welcome asked it already
-                let empty = (0..self.settings.libraries().len()).all(|i| self.settings.library_paths(i).is_empty());
+                if answer.bridge {
+                    self.max.prompt = None; // the welcome asked it already
+                }
+                let empty = answer.bridge && (0..self.settings.libraries().len()).all(|i| self.settings.library_paths(i).is_empty());
                 if empty {
                     self.settings_window = Some(SettingsWindow::new(&self.settings, &self.max, self.lang, Page::Tabs, false));
                 }

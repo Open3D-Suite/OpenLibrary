@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub const SIZES: &str = "surface_sizes";
-const OPTIONS: &str = "surfaces";
+/// How each person works (the bar of Materials among them): never the team's.
+pub const OPTIONS: &str = "surfaces";
 /// The size of what does not tell it, in cm.
 const DEFAULT_SIZE: f64 = 100.0;
 

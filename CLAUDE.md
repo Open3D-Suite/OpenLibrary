@@ -53,7 +53,9 @@ Update it in the same commit as a change that makes it old.
 - `src/app/live.rs`: what is asked of an open 3ds Max: the preview of its selection, lost paths of the scene or of
   `.max` files (after which `missing::lacking` looks at what they still lack and `src/ui_leftovers.rs` asks which
   types to remove from all of them: `Kind::Paths` of `work.rs`).
-- `src/ui_setup.rs`: the welcome of the first time (`olib_welcome_done`): workspace, bridge with its button, shortcuts.
+- `src/ui_setup.rs`: the welcome of the first time (`olib_welcome_done`): workspace, bridge with its button, shortcuts,
+  renderers. `needed` says what there is to ask when the app opens: who saw a welcome without the renderers is asked
+  them alone, once (`olib_engines_asked`), and the bridge prompt comes after.
   `src/shortcuts.rs`: the shortcuts, made by Windows' PowerShell with the paths in environment variables.
 - `src/ui_settings.rs`: the settings window (a draft until it is accepted, but the bridge). `src/quicklook.rs`: the
   image of a card, large (one `Loader` thread, the last card asked wins; closing never waits for a large image

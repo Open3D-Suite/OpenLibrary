@@ -2,6 +2,13 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
+## In development
+
+- **Your renderers, asked from the start.** The welcome has a third step with the renderers you work with. If you
+  already had OpenLibrary, it asks you once when it opens, and then offers the new bridge if yours is old.
+- **What is yours is told where you choose it.** The renderers shown and the buttons of the Materials bar are each
+  person's, also with a shared workspace: nobody changes them for the others.
+
 ## 0.1.8 — 2026-12-16
 
 - **A new bar in Materials, the same for every material.** *Real World*, *Triplanar* and *UVW Map* are three buttons:

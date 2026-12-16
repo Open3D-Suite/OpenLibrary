@@ -676,8 +676,8 @@ texts! {
         "Se ha quitado el puente de {max}.";
     BridgeNoMax => "No 3ds Max 2025 or later was found on this computer.",
         "No se encuentra 3ds Max 2025 o posterior en este equipo.";
-    WsWhat => "If several of you work with one library, choose the same folder of the server: the tabs and their folders, the hidden folders, the folder icons, the sizes of each material and the preview settings are kept there, and the whole team sees them. What is yours (favourites, thumbnail size) stays on your computer.",
-        "Si trabajáis varios con la misma biblioteca, elegid todos la misma carpeta del servidor: las pestañas y sus carpetas, las carpetas ocultas, los iconos de carpeta, las medidas de cada material y los ajustes de preview se guardan ahí y los ve todo el equipo. Lo tuyo (favoritos, tamaño de miniatura) se queda en tu equipo.";
+    WsWhat => "If several of you work with one library, choose the same folder of the server: the tabs and their folders, the hidden folders, the folder icons, the sizes of each material and the preview settings are kept there, and the whole team sees them. What is yours (favourites, renderers shown, the buttons of the Materials bar, thumbnail size) stays on your computer.",
+        "Si trabajáis varios con la misma biblioteca, elegid todos la misma carpeta del servidor: las pestañas y sus carpetas, las carpetas ocultas, los iconos de carpeta, las medidas de cada material y los ajustes de preview se guardan ahí y los ve todo el equipo. Lo tuyo (favoritos, motores que se ven, botones de la barra de Materiales, tamaño de miniatura) se queda en tu equipo.";
     WsAlone => "Only on this computer",
         "Solo en este equipo";
     WsShared => "In a shared folder",
@@ -908,6 +908,8 @@ texts! {
         "Motores de los modelos";
     MaxEnginesHint => "Only models with a version of those ticked are shown. With one alone, the cards carry no logo.",
         "Solo se ven los modelos con versión de los marcados. Con uno solo, las tarjetas no llevan logo.";
+    MaxEnginesYours => "This is only yours, not the team's.",
+        "Esto es solo tuyo, no del equipo.";
     MaxEnginesOther => "Others, or not recognised",
         "Otros o sin reconocer";
     ImpResolution => "Resolution of materials",
@@ -998,10 +1000,16 @@ texts! {
         "Después de instalarlo, reinicia 3ds Max.";
     SetupTitle => "Welcome to OpenLibrary",
         "Bienvenido a OpenLibrary";
-    SetupStep1 => "Step 1 of 2 · Workspace",
-        "Paso 1 de 2 · Espacio de trabajo";
-    SetupStep2 => "Step 2 of 2 · Where to have it at hand",
-        "Paso 2 de 2 · Dónde tenerla a mano";
+    SetupStep1 => "Step 1 of 3 · Workspace",
+        "Paso 1 de 3 · Espacio de trabajo";
+    SetupStep2 => "Step 2 of 3 · Where to have it at hand",
+        "Paso 2 de 3 · Dónde tenerla a mano";
+    SetupStep3 => "Step 3 of 3 · Your renderers",
+        "Paso 3 de 3 · Tus motores";
+    SetupEngines => "Which renderers do you work with?",
+        "¿Con qué motores trabajas?";
+    SetupEnginesNote => "This is only yours, also with a shared workspace: each colleague chooses their own. You can change it in Settings › 3ds Max.",
+        "Esto es solo tuyo, también con un espacio compartido: cada compañero elige los suyos. Puedes cambiarlo en Ajustes › 3ds Max.";
     SetupAlone => "Do you work alone, or with more people?",
         "¿Trabajas solo o con más gente?";
     SetupPickFolder => "Choose the folder of the server where the team's library is, or will be.",
