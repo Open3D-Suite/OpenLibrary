@@ -2,7 +2,7 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
-## In development
+## 0.1.8 — 2026-12-16
 
 - **A new bar in Materials, the same for every material.** *Real World*, *Triplanar* and *UVW Map* are three buttons:
   what is lit is what every material you drag goes with, until you change it. Triplanar goes with either of the others:
