@@ -53,12 +53,19 @@ Update it in the same commit as a change that makes it old.
 - `src/app/live.rs`: what is asked of an open 3ds Max: the preview of its selection, lost paths of the scene or of
   `.max` files (after which `missing::lacking` looks at what they still lack and `src/ui_leftovers.rs` asks which
   types to remove from all of them: `Kind::Paths` of `work.rs`).
-- `src/ui_setup.rs`: the welcome of the first time (`olib_welcome_done`): workspace, bridge with its button, shortcuts.
+- `src/ui_setup.rs`: the welcome of the first time (`olib_welcome_done`): workspace, bridge with its button, shortcuts,
+  renderers. `needed` says what there is to ask when the app opens: who saw a welcome without the renderers is asked
+  them alone, once (`olib_engines_asked`), and the bridge prompt comes after.
   `src/shortcuts.rs`: the shortcuts, made by Windows' PowerShell with the paths in environment variables.
 - `src/ui_settings.rs`: the settings window (a draft until it is accepted, but the bridge). `src/quicklook.rs`: the
   image of a card, large (one `Loader` thread, the last card asked wins; closing never waits for a large image
   still loading from the NAS).
 - `src/ui_catalog.rs`, `src/ui_missing.rs`: the windows to catalogue a download and for the missing files.
+- `src/trash.rs` and `src/ui_delete.rs`: deleting. A network drive has no Recycle Bin, so `put_away` renames inside the
+  library, to `.openlibrary\deleted\<day>\<where it was>` (older versions do not read `.openlibrary` either). A model
+  goes with `z-maps\<its name>`; of a surface, files that another item of the tab uses stay. Nothing empties it.
+- `platform::reveal`: a path Explorer does not find, or with `/`, opened Documents; it shows the nearest folder there is
+  and answers `false`.
 - `src/max_session.rs`: the window's side of 3ds Max: `MaxSession` (discovery every 3 s, the bridge prompt,
   `install`, `request` on a thread, the 3ds Max in front) and `prepare`, which builds a merge (it reads the disk).
 - `src/thumbs.rs`: `ThumbLoader`, thumbnails on threads, last asked first, cached as JPEG in `thumbs` of the
@@ -95,6 +102,9 @@ Update it in the same commit as a change that makes it old.
   "unknown error ... garbage collection" of long sessions. MAXScript's `undo on`, or no block, is fine; a merge is
   not undoable anyway. Materials, environment and new instances under `pymxs.undo` were checked with Ctrl+Z;
   `tests/test_ops.py` fails if a merge goes back into it),
+  `update.py` (from the server's timer, every 10 s: when the exe of `app.json` is newer than the installed bridge, at
+  two looks running, it opens the app, once for each version: `opened_for.txt` in the data folder; nothing in quiet
+  mode nor on a render node. An installer may not open the app: the suite's rule),
   `toolbar.py` (the button, written into the `.cuix` of 3ds Max beside OpenManager's, with a backup, and put back at each start while it is wanted: a 3ds Max that closes saves its interface, and one opened before the button was put saves it without it), `olib_core.ms` and `olib_materials.ms` (every global starts with `olib_`), `config.py` (decrypts the token). It lives beside the
   Python version's bridge (`scripts\OpenLibrary`, ports 47800-47809, prefix `olb_`) without touching it.
   `bridge/tests` run without 3ds Max, with stand-ins for pymxs and Qt.

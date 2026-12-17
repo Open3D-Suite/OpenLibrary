@@ -188,6 +188,24 @@ fn take_place(list: &mut Vec<String>, at: usize) -> Vec<String> {
     inside.into_iter().map(|(_, p)| p).collect()
 }
 
+/// The renderers whose models are shown, also asked in the welcome; one is always left ticked.
+pub(crate) fn engine_ticks(ui: &mut egui::Ui, engines: &mut Vec<Engine>, lang: Language) {
+    kit::group(ui, Text::MaxEngines.get(lang), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for engine in Engine::ALL {
+                let name = crate::app::engine_name(engine, Text::MaxEnginesOther.get(lang));
+                let mut on = engines.contains(&engine);
+                let last = on && engines.len() == 1;
+                if ui.add_enabled(!last, egui::Checkbox::new(&mut on, name)).changed() {
+                    *engines = Engine::ALL.into_iter().filter(|e| if *e == engine { on } else { engines.contains(e) }).collect();
+                }
+                ui.add_space(10.0);
+            }
+        });
+        ui.weak(Text::MaxEnginesHint.get(lang));
+    });
+}
+
 impl SettingsWindow {
     pub fn new(settings: &Settings, max: &MaxSession, lang: Language, page: Page, first: bool) -> Self {
         let targets = max.targets();
@@ -507,30 +525,11 @@ impl SettingsWindow {
         });
     }
 
-    /// The renderers whose models are shown.
-    fn engine_ticks(&mut self, ui: &mut egui::Ui) {
-        let lang = self.lang;
-        kit::group(ui, Text::MaxEngines.get(lang), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for engine in Engine::ALL {
-                    let name = crate::app::engine_name(engine, Text::MaxEnginesOther.get(lang));
-                    let mut on = self.engines.contains(&engine);
-                    let last = on && self.engines.len() == 1; // one is always left
-                    if ui.add_enabled(!last, egui::Checkbox::new(&mut on, name)).changed() {
-                        let ticked = |e: &Engine| if *e == engine { on } else { self.engines.contains(e) };
-                        self.engines = Engine::ALL.into_iter().filter(ticked).collect();
-                    }
-                    ui.add_space(10.0);
-                }
-            });
-            ui.weak(Text::MaxEnginesHint.get(lang));
-        });
-    }
-
     /// The bridge of each 3ds Max: what there is, and installing it or taking it out.
     fn max_page(&mut self, ui: &mut egui::Ui, max: &mut MaxSession) {
         let lang = self.lang;
-        self.engine_ticks(ui);
+        engine_ticks(ui, &mut self.engines, lang);
+        ui.weak(Text::MaxEnginesYours.get(lang));
         ui.add_space(6.0);
         ui.weak(self.t(Text::BridgeWhat));
         let mut action = None;

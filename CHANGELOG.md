@@ -2,6 +2,23 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
+## 0.1.9 — 2026-12-17
+
+- **Delete from OpenLibrary.** *Delete…* in the menu of a card, or the Delete key, for one or several models, materials,
+  textures, HDRI or windows. It lists the files (the .max of each renderer, the preview, the folder of its maps) and you
+  untick what you want to keep. Nothing is lost: Windows has no Recycle Bin on a server, so they go to
+  `.openlibrary\deleted` inside the same library, by day and folder. Open it from the same window to take them back, or
+  to empty it.
+- **Show in Explorer no longer ends in Documents.** When a file had been moved or taken away, Explorer opened your
+  Documents. Now it opens the nearest folder that is there, tells you, and reads the tab again.
+- **Your renderers, asked from the start.** The welcome has a third step with the renderers you work with. If you
+  already had OpenLibrary, it asks you once when it opens, and then offers the new bridge if yours is old.
+- **OpenLibrary opens by itself after an update**, to offer the new bridge. The bridge in 3ds Max does it: some seconds
+  after the update if 3ds Max is open, or the next time you start it. Once for each update. It works from the update
+  after this one, because the bridge you have now does not know how to do it yet.
+- **What is yours is told where you choose it.** The renderers shown and the buttons of the Materials bar are each
+  person's, also with a shared workspace: nobody changes them for the others.
+
 ## 0.1.8 — 2026-12-16
 
 - **A new bar in Materials, the same for every material.** *Real World*, *Triplanar* and *UVW Map* are three buttons:

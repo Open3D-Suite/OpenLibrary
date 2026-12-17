@@ -1,32 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The welcome, the first time OpenLibrary opens: 1) whether a team shares a workspace, 2) where to have it at hand
-//! (the button in 3ds Max, the desktop, the Start menu) and the bridge in each 3ds Max. Everything can be changed later
-//! in the settings.
+//! (the button in 3ds Max, the desktop, the Start menu) and the bridge in each 3ds Max, 3) the renderers of the models
+//! to show, which is each person's. Who saw a welcome without the third is asked it alone, once. Everything can be
+//! changed later in the settings.
 
 use crate::bridge_install::MaxTarget;
 use crate::kit::{self, Kind};
 use crate::max_session::MaxSession;
+use crate::maxfile::Engine;
 use crate::open3d_settings::Language;
-use crate::settings::Settings;
 use crate::settings::workspace::{self, WORKSPACE_FILE};
+use crate::settings::{ENGINES, Settings};
 use crate::shortcuts::{self, Folders, Place};
 use crate::task::{Task, Wake};
 use crate::texts::{Text, fill};
 use eframe::egui;
+use serde_json::Value;
 use std::path::PathBuf;
 
 /// The key of the settings that says the welcome was seen.
 pub const DONE: &str = "olib_welcome_done";
+/// The one that says the renderers were asked.
+const ENGINES_ASKED: &str = "olib_engines_asked";
+
+/// What there is to ask when the app opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Needed {
+    Welcome,
+    /// The welcome was seen when it did not ask the renderers, and they were not chosen in the settings.
+    Engines,
+}
+
+pub fn needed(settings: &Settings) -> Option<Needed> {
+    let said = |key: &str| settings.data.get(key).and_then(Value::as_bool) == Some(true);
+    if !said(DONE) { Some(Needed::Welcome) } else { (!said(ENGINES_ASKED) && !settings.data.contains_key(ENGINES)).then_some(Needed::Engines) }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Workspace,
     Install,
+    Engines,
     Report,
 }
 
 pub struct SetupWindow {
     lang: Language,
+    /// The whole welcome, or the renderers alone.
+    whole: bool,
     step: Step,
     shared: bool,
     folder: String,
@@ -37,22 +58,27 @@ pub struct SetupWindow {
     start_menu: bool,
     folders: Option<Folders>,
     finding: Option<Task<Folders>>,
+    engines: Vec<Engine>,
     report: Vec<String>,
 }
 
 #[derive(Default)]
 pub struct Answer {
     pub close: bool,
-    /// The workspace changed: the tabs are read again.
-    pub workspace: bool,
+    /// The workspace or the renderers changed: the tabs are read again.
+    pub tabs: bool,
+    /// The bridge was asked about.
+    pub bridge: bool,
 }
 
 impl SetupWindow {
-    pub fn new(settings: &Settings, max: &MaxSession, lang: Language, wake: Wake) -> Self {
+    pub fn new(needed: Needed, settings: &Settings, max: &MaxSession, lang: Language, wake: Wake) -> Self {
         let workspace = settings.workspace();
+        let whole = needed == Needed::Welcome;
         Self {
             lang,
-            step: Step::Workspace,
+            whole,
+            step: if whole { Step::Workspace } else { Step::Engines },
             shared: workspace.is_some(),
             folder: workspace.map(|w| w.display().to_string()).unwrap_or_default(),
             status: String::new(),
@@ -61,7 +87,8 @@ impl SetupWindow {
             desktop: true,
             start_menu: true,
             folders: None,
-            finding: Some(Task::start(wake, |link| link.send(shortcuts::folders()))),
+            finding: whole.then(|| Task::start(wake, |link| link.send(shortcuts::folders()))),
+            engines: settings.engines(),
             report: Vec::new(),
         }
     }
@@ -132,7 +159,7 @@ impl SetupWindow {
                 self.status = fill(self.t(Text::SettingsError), &[("error", &error)]);
                 return;
             }
-            answer.workspace = true;
+            answer.tabs = true;
         }
         self.status.clear();
         self.step = Step::Install;
@@ -185,7 +212,28 @@ impl SetupWindow {
                 self.install(max);
             }
             if kit::sized_button(ui, Kind::Action, None, self.t(Text::SetupNotNow), 120.0).clicked() {
+                self.step = Step::Engines;
+            }
+        });
+    }
+
+    fn engines_step(&mut self, ui: &mut egui::Ui, settings: &mut Settings, answer: &mut Answer) {
+        ui.label(egui::RichText::new(self.t(Text::SetupEngines)).font(kit::strong(15.0)));
+        ui.add_space(4.0);
+        ui.weak(self.t(Text::SetupEnginesNote));
+        ui.add_space(6.0);
+        crate::ui_settings::engine_ticks(ui, &mut self.engines, self.lang);
+        ui.add_space(10.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let text = if self.whole { Text::SetupNext } else { Text::Accept };
+            if kit::sized_button(ui, Kind::Primary, None, self.t(text), 120.0).clicked() {
+                if self.engines != settings.engines() {
+                    settings.set_engines(&self.engines);
+                    answer.tabs = true;
+                }
+                settings.data.insert(ENGINES_ASKED.into(), true.into());
                 self.step = Step::Report;
+                answer.close = !self.whole;
             }
         });
     }
@@ -210,20 +258,23 @@ impl SetupWindow {
         }
         report.push(self.t(Text::SetupPin).to_string());
         self.report = report;
-        self.step = Step::Report;
+        self.step = Step::Engines;
     }
 
     /// Draws it; the welcome is seen once, whatever is chosen.
     pub fn show(&mut self, ctx: &egui::Context, settings: &mut Settings, max: &mut MaxSession) -> Answer {
-        let mut answer = Answer::default();
+        let mut answer = Answer { bridge: self.whole, ..Answer::default() };
         let width = (ctx.content_rect().width() - 80.0).clamp(380.0, 680.0);
-        egui::Modal::new(egui::Id::unique("openlibrary-welcome")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique(("openlibrary-welcome", self.step as u8))).show(ctx, |ui| {
             ui.set_width(width);
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(self.t(Text::SetupTitle)).font(kit::strong(20.0)));
+                let title = if self.whole { self.t(Text::SetupTitle) } else { crate::APP };
+                ui.label(egui::RichText::new(title).font(kit::strong(20.0)));
                 let step = match self.step {
+                    _ if !self.whole => "",
                     Step::Workspace => self.t(Text::SetupStep1),
                     Step::Install => self.t(Text::SetupStep2),
+                    Step::Engines => self.t(Text::SetupStep3),
                     Step::Report => "",
                 };
                 ui.weak(step);
@@ -233,6 +284,7 @@ impl SetupWindow {
             match self.step {
                 Step::Workspace => self.workspace_step(ui, settings, &mut answer),
                 Step::Install => self.install_step(ui, max),
+                Step::Engines => self.engines_step(ui, settings, &mut answer),
                 Step::Report => {
                     if self.report.is_empty() {
                         ui.label(self.t(Text::SetupLater));
@@ -257,5 +309,25 @@ impl SetupWindow {
             }
         }
         answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn the_renderers_are_asked_once_to_who_saw_the_old_welcome() {
+        let mut s = Settings::load(Path::new("no-such-folder/settings.json"));
+        assert_eq!(needed(&s), Some(Needed::Welcome));
+        s.data.insert(DONE.into(), true.into());
+        assert_eq!(needed(&s), Some(Needed::Engines));
+        s.data.insert(ENGINES_ASKED.into(), true.into());
+        assert_eq!(needed(&s), None);
+        // nor to who chose them in the settings already
+        s.data.remove(ENGINES_ASKED);
+        s.set_engines(&[Engine::Corona]);
+        assert_eq!(needed(&s), None);
     }
 }

@@ -93,6 +93,19 @@ impl Surface {
         }
     }
 
+    /// Every file it is made of, of all its resolutions.
+    fn files(&self) -> Vec<PathBuf> {
+        match self {
+            Self::Material(m) => {
+                let maps = m.maps.values().flat_map(|of| of.values().flatten());
+                maps.chain(&m.mat_file).chain(&m.preview).cloned().collect()
+            }
+            Self::Texture(t) => vec![t.path.clone()],
+            Self::Room(r) => r.exrs.values().flat_map(|of| of.values()).chain(r.previews.values()).cloned().collect(),
+            Self::Hdri(h) => std::iter::once(&h.path).chain(&h.preview).cloned().collect(),
+        }
+    }
+
     fn favorite_key(&self, roots: &[PathBuf]) -> favorites::Key {
         favorites::surface_key(roots, &self.key(), self.folder(), self.name())
     }
@@ -199,6 +212,8 @@ pub struct SurfacePanel {
     look: bool,
     reveal: Option<usize>,
     tree_action: Option<TreeAction>,
+    /// Deleting the selected was asked for.
+    delete: bool,
     sent: Vec<Sent>,
     ask: Option<Ask>,
 }
@@ -290,6 +305,7 @@ impl SurfacePanel {
             total: 0,
             loaded: Vec::new(),
             reveal: None,
+            delete: false,
             tree_action: None,
             dirty: true,
             only_libraries: false,
@@ -322,6 +338,31 @@ impl SurfacePanel {
     pub fn rescan(&mut self, incremental: bool, data_dir: &Path) {
         self.task = read(&self.kind, &self.places, data_dir, incremental, self.wake.clone());
         (self.scanning, self.seen) = (true, 0);
+    }
+
+    /// Whether the menu of a card asked to delete what is selected, once.
+    pub fn take_delete(&mut self) -> bool {
+        std::mem::take(&mut self.delete)
+    }
+
+    /// The names of what is selected and its files, without those something else of the tab uses too.
+    pub fn to_delete(&self) -> (Vec<String>, Vec<PathBuf>) {
+        let Some(view) = &self.view else { return Default::default() };
+        // only what is seen: a search may have hidden a card that was selected
+        let seen: HashSet<&str> = self.shown.iter().map(|c| c.key.as_str()).filter(|k| self.selected.contains(*k)).collect();
+        let (gone, kept): (Vec<&Arc<Card>>, Vec<&Arc<Card>>) = view.items.iter().partition(|c| seen.contains(c.key.as_str()));
+        let wanted: HashSet<PathBuf> = gone.iter().flat_map(|c| c.item.files()).collect();
+        let shared: HashSet<PathBuf> = kept.iter().flat_map(|c| c.item.files()).filter(|f| wanted.contains(f)).collect();
+        let names = gone.iter().map(|c| c.item.name().to_string()).collect();
+        (names, wanted.into_iter().filter(|f| !shared.contains(f)).collect())
+    }
+
+    /// Shows an item in Explorer; when somebody took it away, the window reads the tab again.
+    fn show_in_explorer(&mut self, item: &Surface, tools: &mut Tools<'_>) {
+        if !crate::platform::reveal(&item.file()) {
+            *tools.notice = Some(self.t(Text::RevealGone).to_string());
+            self.tree_action = Some(TreeAction::Rescan);
+        }
     }
 
     /// What was chosen in the menu of the folders, for the window.
@@ -914,7 +955,7 @@ impl SurfacePanel {
         ui.add_space(10.0);
         let width = ui.available_width();
         if kit::sized_button(ui, Kind::Action, Some("folder"), self.t(Text::FolderReveal), width).clicked() {
-            crate::platform::reveal(&item.file());
+            self.show_in_explorer(item, tools);
         }
     }
 
@@ -1091,7 +1132,7 @@ impl SurfacePanel {
             ui.separator();
         }
         if ui.button(self.t(Text::FolderReveal)).clicked() {
-            crate::platform::reveal(&card.item.file());
+            self.show_in_explorer(&card.item, tools);
         }
         match &card.item {
             Surface::Material(m) if !m.is_library() => {
@@ -1110,6 +1151,11 @@ impl SurfacePanel {
                     ui.ctx().copy_text(file.display().to_string());
                 }
             }
+        }
+        ui.separator();
+        let many = if items.len() > 1 { format!(" ({})", items.len()) } else { String::new() };
+        if ui.button(format!("{}{many}", self.t(Text::MenuDelete))).clicked() {
+            self.delete = true;
         }
     }
 

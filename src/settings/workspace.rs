@@ -322,6 +322,13 @@ mod tests {
     }
 
     #[test]
+    fn how_each_person_works_is_not_the_teams() {
+        for key in [super::super::ENGINES, crate::surface_prefs::OPTIONS, "favorites"] {
+            assert!(!SHARED.contains(&key), "{key}");
+        }
+    }
+
+    #[test]
     fn a_key_that_is_new_for_one_arrives_and_stays() {
         let place = Place::new("new");
         let mut ana = place.person("ana");

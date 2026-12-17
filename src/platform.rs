@@ -315,31 +315,94 @@ pub fn mapped_shares() -> Vec<String> {
     (b'A'..=b'Z').filter_map(share).collect()
 }
 
-/// Shows a folder in Explorer, or a file selected in its folder.
-pub fn reveal(path: &std::path::Path) {
+/// What to show for a path: itself, or the nearest folder above it that is there; and whether it is itself. With
+/// backslashes: Explorer opens the Documents folder when it does not understand a path, or finds nothing in it.
+fn to_reveal(path: &std::path::Path) -> Option<(std::path::PathBuf, bool)> {
+    let path = std::path::PathBuf::from(path.to_string_lossy().replace('/', "\\"));
+    let shown = path.ancestors().find(|p| !p.as_os_str().is_empty() && p.exists())?.to_path_buf();
+    let whole = shown == path;
+    Some((shown, whole))
+}
+
+/// Shows a folder in Explorer, or a file selected in its folder. `false` when it is no longer there: what is shown is
+/// the nearest folder that is.
+pub fn reveal(path: &std::path::Path) -> bool {
+    let Some((shown, whole)) = to_reveal(path) else { return false };
+    if shown.is_dir() {
+        explorer(&format!("\"{}\"", shown.display()));
+    } else {
+        // on a thread: a server may take its time
+        std::thread::spawn(move || {
+            if !select_in_explorer(&shown) {
+                explorer(&format!("/select,\"{}\"", shown.display()));
+            }
+        });
+    }
+    whole
+}
+
+/// Runs Explorer. It reads its own command line: a path goes in quotes, which no path of Windows has in it.
+fn explorer(arguments: &str) {
     let root = std::env::var_os("SystemRoot").map_or_else(|| std::path::PathBuf::from("C:/Windows"), std::path::PathBuf::from);
     let mut command = std::process::Command::new(root.join("explorer.exe"));
-    // Explorer reads its own command line: the path goes in quotes, which no path of Windows has in it
-    let text = path.display().to_string().replace('"', "");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.raw_arg(if path.is_dir() { format!("\"{text}\"") } else { format!("/select,\"{text}\"") });
+        command.raw_arg(arguments);
     }
     let _ = command.spawn(); // without Explorer there is nothing to show
 }
 
+// `unsafe` is allowed here because these declare Windows' own functions, for `select_in_explorer`.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn ILCreateFromPathW(path: *const u16) -> *mut std::ffi::c_void;
+    fn ILFree(list: *mut std::ffi::c_void);
+    fn SHOpenFolderAndSelectItems(item: *const std::ffi::c_void, count: u32, children: *const *const std::ffi::c_void, flags: u32) -> i32;
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoInitializeEx(reserved: *mut std::ffi::c_void, model: u32) -> i32;
+    fn CoUninitialize();
+}
+
+/// Selects a file in Explorer, in the window its folder has already if there is one. Unlike Explorer's command line,
+/// it says when it could not.
+// `unsafe` is allowed here because this function calls Windows itself (SHOpenFolderAndSelectItems).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn select_in_explorer(file: &std::path::Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: COM is started and ended on this same thread, only if it was started; `wide` ends in a zero and outlives
+    // the calls; the list is used only when it was made, and freed once.
+    unsafe {
+        if CoInitializeEx(std::ptr::null_mut(), 2) < 0 {
+            return false;
+        }
+        let item = ILCreateFromPathW(wide.as_ptr());
+        let shown = !item.is_null() && SHOpenFolderAndSelectItems(item, 0, std::ptr::null(), 0) >= 0;
+        if !item.is_null() {
+            ILFree(item);
+        }
+        CoUninitialize();
+        shown
+    }
+}
+
+#[cfg(not(windows))]
+fn select_in_explorer(_file: &std::path::Path) -> bool {
+    false
+}
+
 /// Opens a document with the program Windows has for it. Only for kinds of file that are not run.
 pub fn open_document(path: &std::path::Path) {
-    let root = std::env::var_os("SystemRoot").map_or_else(|| std::path::PathBuf::from("C:/Windows"), std::path::PathBuf::from);
-    let mut command = std::process::Command::new(root.join("explorer.exe"));
-    let text = path.display().to_string().replace('"', "");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.raw_arg(format!("\"{text}\""));
-    }
-    let _ = command.spawn(); // without Explorer there is nothing to show
+    explorer(&format!("\"{}\"", path.display().to_string().replace('/', "\\")));
 }
 
 // `unsafe` is allowed here because these declare Windows' own functions: whether a process still runs.
@@ -405,6 +468,20 @@ mod tests {
     #[test]
     fn the_shares_of_the_drives_are_network_paths() {
         assert!(mapped_shares().iter().all(|s| s.starts_with("\\\\")));
+    }
+
+    #[test]
+    fn what_is_gone_is_shown_by_its_nearest_folder() {
+        let dir = std::env::temp_dir().join(format!("openlibrary-reveal-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Chairs")).unwrap();
+        std::fs::write(dir.join("Chairs").join("a.max"), "x").unwrap();
+        let slashes = std::path::PathBuf::from(dir.display().to_string().replace('\\', "/"));
+        assert_eq!(to_reveal(&slashes.join("Chairs/a.max")), Some((dir.join("Chairs").join("a.max"), true)));
+        assert_eq!(to_reveal(&dir.join("Chairs")), Some((dir.join("Chairs"), true)));
+        assert_eq!(to_reveal(&dir.join("Chairs").join("gone.max")), Some((dir.join("Chairs"), false)));
+        assert_eq!(to_reveal(&dir.join("Gone").join("gone.max")), Some((dir.clone(), false)));
+        assert_eq!(to_reveal(std::path::Path::new("")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
