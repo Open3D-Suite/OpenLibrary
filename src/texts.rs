@@ -766,6 +766,30 @@ texts! {
         "Abrir en un 3ds Max nuevo";
     OpenHere => "Open in the connected 3ds Max",
         "Abrir en el 3ds Max conectado";
+    RevealGone => "It is no longer where it was: its folder is shown, and the tab is read again.",
+        "Ya no está donde estaba: se abre su carpeta y se vuelve a leer la pestaña.";
+    MenuDelete => "Delete…",
+        "Borrar…";
+    DeleteTitle => "Delete {name}",
+        "Borrar {name}";
+    DeleteTitleMany => "Delete {count} items",
+        "Borrar {count} elementos";
+    DeleteHead => "Untick what you want to keep:",
+        "Desmarca lo que quieras conservar:";
+    DeleteFolder => "the folder of its maps",
+        "la carpeta de sus mapas";
+    DeleteNote => "They go to {folder}. To have them back, or to free their space, open that folder in Explorer.",
+        "Van a {folder}. Para recuperarlos, o para liberar su espacio, abre esa carpeta en el Explorador.";
+    DeleteScenes => "The scenes that use these files from the library will no longer find them.",
+        "Las escenas que usen estos archivos desde la biblioteca dejarán de encontrarlos.";
+    DeleteGo => "Delete {count}",
+        "Borrar {count}";
+    DeleteSee => "See what was deleted",
+        "Ver lo borrado";
+    DeleteDone => "Deleted: {count}. They are in {folder}.",
+        "Borrados: {count}. Están en {folder}.";
+    DeleteFailed => "Not deleted: {count}. {error}",
+        "Sin borrar: {count}. {error}";
     CopyPath => "Copy its path",
         "Copiar la ruta";
     MenuRelink => "Find the lost paths inside its .max…",

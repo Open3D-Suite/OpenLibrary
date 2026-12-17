@@ -61,6 +61,11 @@ Update it in the same commit as a change that makes it old.
   image of a card, large (one `Loader` thread, the last card asked wins; closing never waits for a large image
   still loading from the NAS).
 - `src/ui_catalog.rs`, `src/ui_missing.rs`: the windows to catalogue a download and for the missing files.
+- `src/trash.rs` and `src/ui_delete.rs`: deleting. A network drive has no Recycle Bin, so `put_away` renames inside the
+  library, to `.openlibrary\deleted\<day>\<where it was>` (older versions do not read `.openlibrary` either). A model
+  goes with `z-maps\<its name>`; of a surface, files that another item of the tab uses stay. Nothing empties it.
+- `platform::reveal`: a path Explorer does not find, or with `/`, opened Documents; it shows the nearest folder there is
+  and answers `false`.
 - `src/max_session.rs`: the window's side of 3ds Max: `MaxSession` (discovery every 3 s, the bridge prompt,
   `install`, `request` on a thread, the 3ds Max in front) and `prepare`, which builds a merge (it reads the disk).
 - `src/thumbs.rs`: `ThumbLoader`, thumbnails on threads, last asked first, cached as JPEG in `thumbs` of the

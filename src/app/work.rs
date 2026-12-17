@@ -10,6 +10,7 @@ use crate::missing::{self, Edit};
 use crate::modelstats;
 use crate::task::Task;
 use crate::texts::{Text, fill};
+use crate::ui_delete::{Answer, DeleteWindow};
 use crate::ui_leftovers::Choice;
 use crate::ui_missing::MissingWindow;
 use eframe::egui;
@@ -255,6 +256,7 @@ impl OpenLibraryApp {
             }
         }
         self.leftovers_window(ctx);
+        self.delete_window(ctx);
         let Some(jobs) = &self.preview_ask else { return };
         let replaced = jobs.iter().filter(|j| j.replaces).count();
         let mut text = fill(self.t(Text::PreviewAsk), &[("count", &jobs.len())]);
@@ -278,6 +280,35 @@ impl OpenLibraryApp {
             && let Some(jobs) = self.preview_ask.take().filter(|_| yes)
         {
             self.start(Kind::Previews(jobs));
+        }
+    }
+
+    /// Asks before deleting what is selected in the tab.
+    pub(super) fn ask_delete(&mut self) {
+        let (names, files) = match &self.surfaces {
+            Some(panel) => panel.to_delete(),
+            None => {
+                let assets = self.models.selected_assets();
+                (assets.iter().map(|a| a.name.clone()).collect(), assets.iter().flat_map(|a| crate::trash::of_asset(a)).collect())
+            }
+        };
+        let roots = self.settings.library_paths(self.tab);
+        self.delete = DeleteWindow::new(&names, files, roots, self.lang, self.wake.clone());
+    }
+
+    fn delete_window(&mut self, ctx: &egui::Context) {
+        let Some(answer) = self.delete.as_mut().and_then(|w| w.show(ctx)) else { return };
+        self.delete = None;
+        let Answer::Done(done) = answer else { return };
+        self.notice = Some(done.text);
+        if self.surfaces.is_some() {
+            self.read_again(true);
+            return;
+        }
+        self.models.selected.clear();
+        self.rescan(done.folders);
+        if done.whole {
+            self.read_again(true); // the folders inside are forgotten too
         }
     }
 

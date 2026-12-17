@@ -29,6 +29,7 @@ use crate::task::Task;
 use crate::texts::{Text, fill};
 use crate::thumbs::ThumbLoader;
 use crate::ui_catalog::CatalogWindow;
+use crate::ui_delete::DeleteWindow;
 use crate::ui_leftovers::LeftoversWindow;
 use crate::ui_missing::MissingWindow;
 use crate::ui_settings::{Page, SettingsWindow};
@@ -170,6 +171,7 @@ pub struct OpenLibraryApp {
     live: Option<live::Live>,
     relink_ask: Option<Vec<(PathBuf, Arc<Asset>)>>,
     leftovers: Option<LeftoversWindow>,
+    delete: Option<DeleteWindow>,
     look: Option<QuickLook>,
     settings_window: Option<SettingsWindow>,
     setup: Option<crate::ui_setup::SetupWindow>,
@@ -254,6 +256,7 @@ impl OpenLibraryApp {
             live: None,
             relink_ask: None,
             leftovers: None,
+            delete: None,
             look: None,
             settings_window: None,
             setup: None,
@@ -763,6 +766,7 @@ impl OpenLibraryApp {
             || self.preview_ask.is_some()
             || self.relink_ask.is_some()
             || self.leftovers.is_some()
+            || self.delete.is_some()
     }
 
     fn quick_look(&mut self) {
@@ -788,6 +792,9 @@ impl OpenLibraryApp {
             ctx.input(|i| (i.key_pressed(egui::Key::Space), i.key_pressed(egui::Key::Enter), i.modifiers.command && i.key_pressed(egui::Key::A)));
         if space {
             self.quick_look();
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
+            self.ask_delete();
         }
         if self.surfaces.is_some() {
             return;
@@ -887,12 +894,15 @@ impl eframe::App for OpenLibraryApp {
             let mut tools = Tools { settings: &mut self.settings, max: &mut self.max, notice: &mut self.notice, info };
             panel.show(ui, &self.search, &mut tools);
             let look = panel.take_look();
-            let action = panel.take_action();
+            let (action, delete) = (panel.take_action(), panel.take_delete());
             self.surfaces = Some(panel);
             if look {
                 self.quick_look();
             }
             self.tree_action(action);
+            if delete {
+                self.ask_delete();
+            }
         } else {
             self.refresh_shown();
             self.models_ui(ui);

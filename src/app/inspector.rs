@@ -32,21 +32,8 @@ pub(super) struct Big {
 /// 3.4 MB · 12/11/2026
 fn size_and_date(size: u64, date: std::time::SystemTime) -> String {
     let days = date.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
-    let (y, m, d) = civil(days);
+    let (y, m, d) = crate::library::civil(days);
     format!("{:.1} MB · {d:02}/{m:02}/{y}", size as f64 / 1_048_576.0)
-}
-
-/// The day of a number of days since 1970 (Howard Hinnant's algorithm).
-fn civil(days: u64) -> (u64, u64, u64) {
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let doe = z % 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + u64::from(m <= 2), m, d)
 }
 
 impl OpenLibraryApp {
@@ -193,7 +180,7 @@ impl OpenLibraryApp {
             if kit::icon_button(ui, "folder", self.t(Text::FolderReveal), false).clicked()
                 && let Some(asset) = self.models.selected_assets().first()
             {
-                crate::platform::reveal(asset.any_file().unwrap_or(&asset.folder));
+                self.reveal_asset(asset);
             }
             if let Some(kind) = merge {
                 self.begin_merge(self.models.selected_assets(), kind);
@@ -334,17 +321,5 @@ impl OpenLibraryApp {
             let text = self.t(if captured { Text::ViewportCapture } else { Text::PreviewNone });
             ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn days_become_dates() {
-        assert_eq!(civil(0), (1970, 1, 1));
-        assert_eq!(civil(20_781), (2026, 11, 24));
-        assert_eq!(civil(19_782), (2024, 2, 29));
     }
 }

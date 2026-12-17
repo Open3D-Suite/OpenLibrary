@@ -38,6 +38,26 @@ const SUFFIXES: [(&str, Engine); 7] = [
 ];
 const CACHE_VERSION: u32 = 1;
 
+/// The day of a number of days since 1970 (Howard Hinnant's algorithm).
+pub fn civil(days: u64) -> (u64, u64, u64) {
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + u64::from(m <= 2), m, d)
+}
+
+/// Today as 2026-12-17, in universal time.
+pub fn today() -> String {
+    let days = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
+    let (y, m, d) = civil(days);
+    format!("{y}-{m:02}-{d:02}")
+}
+
 /// A path as Windows compares it: backslashes and lower case. Used as a key, never shown.
 pub fn norm_key(path: &Path) -> String {
     path.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()
@@ -525,6 +545,14 @@ pub fn cache_name(roots: &[PathBuf]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn days_become_dates() {
+        assert_eq!(civil(0), (1970, 1, 1));
+        assert_eq!(civil(20_781), (2026, 11, 24));
+        assert_eq!(civil(19_782), (2024, 2, 29));
+        assert_eq!(today().len(), 10);
+    }
 
     #[test]
     fn a_pattern_of_many_stars_ends() {

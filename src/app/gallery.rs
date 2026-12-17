@@ -598,7 +598,7 @@ impl OpenLibraryApp {
         self.open_menu(ui, &item.asset, target.is_some());
         let file = item.asset.any_file().map_or_else(|| item.asset.folder.clone(), PathBuf::from);
         if ui.button(self.t(Text::FolderReveal)).clicked() {
-            crate::platform::reveal(&file);
+            self.reveal_asset(&item.asset);
         }
         if ui.button(self.t(Text::CopyPath)).clicked() {
             ui.ctx().copy_text(file.display().to_string());
@@ -621,6 +621,18 @@ impl OpenLibraryApp {
         }
         if ui.button(format!("{}{many}", self.t(Text::MenuData))).clicked() {
             self.read_stats(&assets, true);
+        }
+        ui.separator();
+        if ui.button(format!("{}{many}", self.t(Text::MenuDelete))).clicked() {
+            self.ask_delete();
+        }
+    }
+
+    /// Shows a model in Explorer; when somebody took it away, the tab is read again.
+    pub(super) fn reveal_asset(&mut self, asset: &Asset) {
+        if !crate::platform::reveal(asset.any_file().unwrap_or(&asset.folder)) {
+            self.notice = Some(self.t(Text::RevealGone).to_string());
+            self.read_again(true);
         }
     }
 
