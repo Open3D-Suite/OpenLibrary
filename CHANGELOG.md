@@ -2,7 +2,7 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
-## In development
+## 0.1.10 — 2026-12-22
 
 - **Triplanar alone no longer puts a UVW Map on the object.** The modifier comes only with *UVW Map* lit too, and then
   it shows the size of the triplanar in the viewport, as before. With Triplanar and without *UVW Map*, an
