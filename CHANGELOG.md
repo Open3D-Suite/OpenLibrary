@@ -2,6 +2,14 @@
 
 What changed for users in each version of OpenLibrary, newest first.
 
+## In development
+
+- **Triplanar alone no longer puts a UVW Map on the object.** The modifier comes only with *UVW Map* lit too, and then
+  it shows the size of the triplanar in the viewport, as before. With Triplanar and without *UVW Map*, an
+  *OpenLibrary UVW* left by an earlier material is taken off; other modifiers are not touched. In V-Ray, whose
+  triplanar only takes square textures, light *UVW Map* for one that is not square.
+- **3ds Max needs the new bridge for materials**: install it from the notice, and restart 3ds Max.
+
 ## 0.1.9 — 2026-12-17
 
 - **Delete from OpenLibrary.** *Delete…* in the menu of a card, or the Delete key, for one or several models, materials,

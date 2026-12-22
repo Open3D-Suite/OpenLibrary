@@ -203,6 +203,8 @@ pub fn apply_material(settings: &Settings, material: &Value, target: &str, exist
     let laying = Laying::of(settings);
     args["randomize"] = laying.randomize.into();
     args["multimap"] = laying.multimap.into();
+    // a triplanar puts a UVW Map on the object only when its button is lit too
+    args["uvw_map"] = laying.uvw.into();
     args["target"] = target.into();
     args["existing"] = existing.into();
     args["routed"] = true.into();
@@ -298,6 +300,21 @@ mod tests {
         assert_eq!(resized([100.0, 50.0, 50.0], [30.0, 50.0, 50.0], wide), [30.0, 15.0, 15.0]);
         assert_eq!(resized([100.0; 3], [100.0, 60.0, 100.0], None), [100.0, 60.0, 100.0]); // only X carries the others
         assert_eq!(resized([100.0, 60.0, 100.0], [50.0, 60.0, 100.0], None), [50.0, 60.0, 100.0]);
+    }
+
+    #[test]
+    fn a_triplanar_asks_for_a_uvw_map_only_when_it_is_lit() {
+        let (mut s, material, roots) = (settings(), oak(), [PathBuf::from(r"B:\Lib\Vendor")]);
+        let asked = |s: &Settings| {
+            let args = apply_material(s, &material_args(s, &roots, &material, None), "selection", "new");
+            (args["mapping"].clone(), args["uvw_map"].clone())
+        };
+        Laying::toggle(&mut s, "triplanar");
+        assert_eq!(asked(&s), (json!("triplanar"), json!(false)));
+        Laying::toggle(&mut s, "uvw");
+        assert_eq!(asked(&s), (json!("triplanar"), json!(true)));
+        Laying::toggle(&mut s, "real"); // turns UVW Map off
+        assert_eq!(asked(&s), (json!("triplanar_real"), json!(false)));
     }
 
     #[test]

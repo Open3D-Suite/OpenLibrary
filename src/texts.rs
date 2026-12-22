@@ -920,8 +920,8 @@ texts! {
         "Selecciona un material para escribir sus medidas. Y y Z siguen a X mientras tenga las proporciones de la imagen.";
     TipReal => "Real World: the maps with their real size, X × Y, and a UVW Map with Real-World Map Size on the object.",
         "Real World: los mapas con su tamaño real, X × Y, y un UVW Map con Real-World Map Size en el objeto.";
-    TipTriplanar => "Triplanar: needs no UV, and rules in the render. The object gets a UVW Map that shows its size in the viewport.",
-        "Triplanar: no necesita UV y es el que manda en el render. El objeto lleva un UVW Map que enseña su tamaño en el visor.";
+    TipTriplanar => "Triplanar: needs no UV, and rules in the render. Light UVW Map too to see its size in the viewport.",
+        "Triplanar: no necesita UV y es el que manda en el render. Enciende también UVW Map para ver su tamaño en el visor.";
     TipUvw => "UVW Map: a box of X × Y × Z on the object. It is the same modifier as Real World: one turns the other off.",
         "UVW Map: una caja de X × Y × Z en el objeto. Es el mismo modificador que Real World: uno apaga el otro.";
     TipRandomize => "Every map goes through a UVW Randomizer: each element of the mesh takes another part of the texture.",
