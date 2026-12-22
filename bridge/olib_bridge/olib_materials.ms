@@ -637,7 +637,8 @@ fn olib_fitUvw nodes mat mode xCm yCm zCm =
             )
         )
     )
-    if mode == "triplanar" and ctrl == undefined do mode = ""
+    -- no triplanar to follow (the Physical Material has none): the box of X, Y, Z
+    if mode == "triplanar" and ctrl == undefined do mode = "box"
     if mode != "" do for n in nodes do
     (
         try
@@ -661,6 +662,20 @@ fn olib_fitUvw nodes mat mode xCm yCm zCm =
             )
         )
         catch ( format "OpenLibrary: the mapping of % could not be set: %\n" n.name (getCurrentException()) )
+    )
+)
+
+-- Takes the mapping box of OpenLibrary off each object; any other modifier stays.
+fn olib_dropUvw nodes =
+(
+    for n in nodes do
+    (
+        try
+        (
+            local old = for md in n.modifiers where md.name == "OpenLibrary UVW" and classOf md == Uvwmap collect md
+            for md in old do deleteModifier n md
+        )
+        catch ( format "OpenLibrary: the mapping of % could not be removed: %\n" n.name (getCurrentException()) )
     )
 )
 
@@ -711,7 +726,8 @@ fn olib_targetNodes target =
 )
 
 -- Deals materials out. target: "selection", "cursor" (the object under the mouse, or the selection) or
--- "slate". uvwMode "box" / "realworld" / "triplanar" adds the mapping box (X, Y, Z in cm).
+-- "slate". uvwMode "box" / "realworld" / "triplanar" adds the mapping box (X, Y, Z in cm); "off" takes off the one
+-- an earlier material left; "" leaves the objects as they are.
 -- Returns "objects|N|name", "slate|N|name" or "none|0|name".
 fn olib_putMaterials mats target uvwMode xCm yCm zCm =
 (
@@ -729,7 +745,8 @@ fn olib_putMaterials mats target uvwMode xCm yCm zCm =
         else
         (
             for n in nodes do try ( n.material = mats[1] ) catch ()
-            if uvwMode != "" do olib_fitUvw nodes mats[1] uvwMode xCm yCm zCm
+            if uvwMode == "off" then olib_dropUvw nodes
+            else if uvwMode != "" do olib_fitUvw nodes mats[1] uvwMode xCm yCm zCm
             -- with the editor open, the material shows in its active view too
             local w = if (olib_alsoSlate #(mats[1])) > 0 then "objects+slate" else "objects"
             out = w + "|" + (nodes.count as string) + "|" + mats[1].name

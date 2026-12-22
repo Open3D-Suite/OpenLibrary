@@ -139,9 +139,11 @@ Update it in the same commit as a change that makes it old.
 - `bridge/olib_bridge/olib_materials.ms`: `olib_pbrMaterial`. In Corona each map goes bitmap → randomizer → triplanar →
   MultiMap (`olib_coronaChain`), nodes shared by all the maps through `MultiOutputChannelTexmapToTexmap`; in V-Ray the
   randomizer is the `mapSource` of the bitmap or the triplanar, and a MultiSubTex goes after each map. `olib_fitUvw`
-  puts the modifier "OpenLibrary UVW"; with a triplanar its box shares the controller of the triplanar's size, so that
-  the viewport follows the material. The modifier gets a size before it is tied: a new one without it takes 1 when it is
-  first drawn, only in a 3ds Max with a window (`3dsmaxbatch` does not show it). Protocol 5 (`PROTOCOL_LAYING`).
+  puts the modifier "OpenLibrary UVW". Decided by the author: with Triplanar lit it is put only when UVW Map is lit
+  too (`uvw_map`, `ops._uvw_mode`), also when the material ends up without a triplanar (V-Ray and a texture that is
+  not square); otherwise `olib_dropUvw` takes off the one there was. With a triplanar its box shares the controller of
+  the triplanar's size, so that the viewport follows the material. The modifier gets a size before it is tied: a new one
+  without it takes 1 when it is first drawn, only in a 3ds Max with a window (`3dsmaxbatch` does not show it). Protocol 6 (`PROTOCOL_LAYING`).
 - `src/ui_surfaces.rs`: `SurfacePanel`, the tabs of materials, textures and interiors; a drop asks `check_drop` first.
 - `src/foldertree.rs`: the tree of folders: `SideTree` (the tabs, with favourites, counts, icons and its menu) and
   `show` (the catalogue). The folders left open are kept by tab in `tree_open` of the settings (the first

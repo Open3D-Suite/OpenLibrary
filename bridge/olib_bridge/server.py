@@ -26,7 +26,7 @@ from PySide6 import QtCore, QtNetwork
 
 from . import config, gcguard, ops
 
-PROTOCOL = 5  # 4: set_environment; 5: several mappings at once, randomize and multimap
+PROTOCOL = 6  # 4: set_environment; 5: several mappings at once, randomize and multimap; 6: uvw_map
 PORTS = range(47820, 47830)
 MAX_LINE = 1 << 20  # a request longer than 1 MB is not one of the app's
 IDLE_MS = 60000  # a connection that says nothing does not stay

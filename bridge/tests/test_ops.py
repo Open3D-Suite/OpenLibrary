@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What the bridge's commands ask of 3ds Max, with pymxs stood in for."""
 
+import contextlib
 import os
 import sys
 import tempfile
@@ -95,6 +96,58 @@ class MergeTests(unittest.TestCase):
         ops.rt.olib_instanceOf = broken
         with self.assertRaises(RuntimeError):
             ops.instance_asset("a1", "chair", "model", {})
+
+
+class MappingBoxTests(unittest.TestCase):
+    """The modifier "OpenLibrary UVW": with a triplanar, only when UVW Map is lit too."""
+
+    def setUp(self):
+        self.old_undo, self.old_focus = ops.pymxs.undo, ops.focus_max
+        ops.pymxs.undo = lambda *_args: contextlib.nullcontext()
+        ops.focus_max = lambda: None
+        self.modes = []
+        ops.rt.Array = list
+        ops.rt.append = list.append
+        ops.rt.redrawViews = lambda: None
+        ops.rt.olib_pbrMaterial = lambda *_args: types.SimpleNamespace(name="Oak")
+        ops.rt.olib_slateShow = len
+        ops.rt.olib_putMaterials = self.put
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.color = os.path.join(folder.name, "Oak_basecolor.png")
+        with open(self.color, "wb") as fh:
+            fh.write(b"x")
+
+    def tearDown(self):
+        ops.pymxs.undo, ops.focus_max = self.old_undo, self.old_focus
+
+    def put(self, _mats, _target, mode, *_size):
+        self.modes.append(mode)
+        return "objects|1|Oak"
+
+    def mode(self, mapping, target="selection", **more):
+        self.modes.clear()
+        ops.apply_material(
+            "Oak", {"color": self.color}, "corona", mapping, [200, 200, 200], target=target, routed=True, **more
+        )
+        return self.modes
+
+    def test_a_triplanar_alone_leaves_no_box(self):
+        for target in ("selection", "cursor"):
+            self.assertEqual(self.mode("triplanar", target), ["off"])
+            self.assertEqual(self.mode("triplanar_real", target), ["off"])
+
+    def test_a_triplanar_with_uvw_map_has_its_box(self):
+        self.assertEqual(self.mode("triplanar", uvw_map=True), ["triplanar"])
+        self.assertEqual(self.mode("triplanar_real", uvw_map=True), ["triplanar"])
+
+    def test_the_other_mappings_are_as_they_were(self):
+        self.assertEqual(self.mode("uvw", uvw_map=True), ["box"])
+        self.assertEqual(self.mode("realworld"), ["realworld"])
+        self.assertEqual(self.mode("uv"), [""])
+
+    def test_slate_touches_no_object(self):
+        self.assertEqual(self.mode("triplanar", "slate", uvw_map=True), [])
 
 
 if __name__ == "__main__":

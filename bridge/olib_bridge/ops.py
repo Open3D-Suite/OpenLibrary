@@ -451,9 +451,17 @@ def _result(text):
     return {"where": where, "count": int(count), "name": name}
 
 
-def _put(mats, target, mapping, size):
+def _uvw_mode(mapping, uvw_map):
+    """What olib_putMaterials does with the mapping box of the objects. A triplanar has one only when it is asked for
+    (uvw_map), whatever the material ends up with; without it, the one of an earlier material goes."""
+    if mapping in ("triplanar", "triplanar_real"):
+        return "triplanar" if uvw_map else "off"
+    return {"uvw": "box", "realworld": "realworld"}.get(mapping, "")
+
+
+def _put(mats, target, mapping, size, uvw_map=False):
     """Assigns, or takes to Slate. The mapping box is only added to objects, never in Slate."""
-    mode = {"uv": "", "uvw": "box", "realworld": "realworld"}.get(mapping, "triplanar") if target != "slate" else ""
+    mode = _uvw_mode(mapping, uvw_map) if target != "slate" else ""
     result = _result(rt.olib_putMaterials(_mxs_array(mats), target, mode, *_xyz(size)))
     rt.redrawViews()
     return result
@@ -497,10 +505,12 @@ def apply_material(
     target="selection",
     existing="new",
     routed=False,
+    uvw_map=False,
 ):
     """Makes the material and deals it out. mapping: "uv", "uvw" (a box of X, Y, Z cm), "realworld", "triplanar" or
     "triplanar_real" (the two last at once). randomize, multimap: every map goes through a UVW randomizer, through a
-    MultiMap. routed: check_drop has looked at the target already (the mouse is not looked at again)."""
+    MultiMap. routed: check_drop has looked at the target already (the mouse is not looked at again). uvw_map: with a
+    triplanar, the objects also get a UVW Map with its size, for the viewport."""
     target = target if routed and target in TARGETS else _route(target)
     mapping = _mapping(mapping)
     focus_max()
@@ -509,7 +519,7 @@ def apply_material(
         if target == "slate":
             added = int(rt.olib_slateShow(_mxs_array([material])))
             return {"where": "slate", "count": 1, "name": str(material.name), "added": added}
-        return _put([material], target, mapping, size)
+        return _put([material], target, mapping, size, bool(uvw_map))
 
 
 def apply_materials(items, engine="auto", randomize=False, multimap=False, existing="use"):
